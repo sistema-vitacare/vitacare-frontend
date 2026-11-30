@@ -16,8 +16,10 @@ import {
   formPath,
   homePath,
   indicatorFromSlug,
+  isDocumentSearch,
   medicationsPath,
   patientPath,
+  patientSearch,
   recordPath,
   recordsPath,
   reportsPath,
@@ -150,6 +152,37 @@ describe('endereços de formulários e registros', () => {
   });
 });
 
+describe('busca de pacientes', () => {
+  it('leva a busca por nome no endereço, com a situação inativa junto', () => {
+    expect(patientSearch('dirce')).toEqual({
+      to: '/pacientes?busca=dirce',
+      state: null,
+    });
+    expect(patientSearch(' Dirce ', { status: 'inactive' })).toEqual({
+      to: '/pacientes?busca=Dirce&situacao=inactive',
+      state: null,
+    });
+  });
+
+  it('leva o CPF pelo estado da rota, fora do endereço e do histórico do navegador', () => {
+    expect(patientSearch('529.982.247-25')).toEqual({
+      to: '/pacientes',
+      state: { search: '529.982.247-25' },
+    });
+    expect(patientSearch('52998224725', { status: 'inactive' })).toEqual({
+      to: '/pacientes?situacao=inactive',
+      state: { search: '52998224725' },
+    });
+    expect(isDocumentSearch('529.982')).toBe(true);
+    expect(isDocumentSearch('Dirce 2')).toBe(false);
+    expect(isDocumentSearch(' - ')).toBe(false);
+  });
+
+  it('sem termo, leva à lista', () => {
+    expect(patientSearch('  ')).toEqual({ to: '/pacientes', state: null });
+  });
+});
+
 describe('endereços de medicamentos e alertas', () => {
   it('leva às listas com o paciente no endereço, o mesmo parâmetro dos registros', () => {
     expect(medicationsPath('abc')).toBe('/medicamentos?paciente=abc');
@@ -222,5 +255,15 @@ describe('endereços de usuários, relatórios e auditoria', () => {
     expect(reportsPath('abc')).toBe('/relatorios?paciente=abc');
     expect(reportsPath('a&b')).toBe('/relatorios?paciente=a%26b');
     expect(reportsPath()).toBe('/relatorios');
+  });
+});
+
+describe('endereços que a API manda por e-mail', () => {
+  // A API monta os links com `PASSWORD_RESET_URL` e `INVITATION_ACCEPT_URL`
+  // (`.env.example` e `deploy-vps.md` do backend): mudar um destes endereços
+  // quebra os links já enviados.
+  it('mantém a redefinição de senha e o aceite do convite nos endereços da API', () => {
+    expect(PATHS.PASSWORD_RESET).toBe('/redefinir-senha');
+    expect(PATHS.INVITATION_ACCEPT).toBe('/aceitar-convite');
   });
 });

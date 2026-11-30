@@ -2,7 +2,7 @@ import { ThemeProvider } from '@mui/material';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { createMemoryRouter } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SessionProvider from '../src/components/SessionProvider.jsx';
 import {
   PATHS,
@@ -26,17 +26,12 @@ import { firstAccessContent } from '../src/data/firstAccess.js';
 import { followUpDetailContent } from '../src/data/followUpPages.js';
 import { formPageContent } from '../src/data/formPage.js';
 import { loginContent } from '../src/data/login.js';
-import {
-  DEMO_PASSWORD,
-  DEMO_RESET_LINK,
-} from '../src/data/mocks/credentials.js';
 import { navLabels } from '../src/data/navigation.js';
 import { organizationNewContent } from '../src/data/organizationPages.js';
 import { patientDetailContent } from '../src/data/patientDetail.js';
 import { patientFormContent } from '../src/data/patientForm.js';
 import { patientHistoryContent } from '../src/data/patientHistory.js';
 import { recoveryContent, resetContent } from '../src/data/passwordRecovery.js';
-import { profileLabels } from '../src/data/profiles.js';
 import { statusContent } from '../src/data/status.js';
 import { visitRecordContent } from '../src/data/visitRecord.js';
 import { reportsPageContent } from '../src/data/managementReports.js';
@@ -45,18 +40,35 @@ import { userListContent } from '../src/data/userPages.js';
 import { appRoutes } from '../src/routes.jsx';
 import lazyPagesSource from '../src/lazyPages.js?raw';
 import routesSource from '../src/routes.jsx?raw';
-import { resetMockState } from '../src/services/mockApi.js';
 import { theme } from '../src/styles/theme.js';
 import { preloadPages } from './support/preloadPages.js';
 import { resetViewport, setViewportWidth } from './support/viewport.js';
+import { apiStub } from './support/apiStub.js';
+import { ABSENCE, alertRoutes } from './support/fixtures/alerts.js';
+import { PATRICIA, auditRoutes } from './support/fixtures/audit.js';
+import { credentialsFor } from './support/fixtures/sessions.js';
+import { followUpRoutes } from './support/fixtures/followUps.js';
+import { formRoutes } from './support/fixtures/forms.js';
+import { medicationRoutes } from './support/fixtures/medications.js';
+import {
+  SOL_NASCENTE,
+  apiChangeRequest,
+  platformRoutes,
+  settingsRoutes,
+} from './support/fixtures/organizations.js';
+import { apiPatient, patientRoutes } from './support/fixtures/patients.js';
+import {
+  BRUNO,
+  HELENA,
+  apiUser,
+  userRoutes,
+} from './support/fixtures/users.js';
 
 await preloadPages();
 
-const RAFAEL = 'f6b21c50-000b-5e70-878b-b5e7f5f9a410';
 const HOUR = 60 * 60 * 1000;
 
 const DIRCE = '0b639b83-76d0-570a-9017-7b6263d892cf';
-const BEM_VIVER = 'cecd71bf-0168-5d1b-bd8e-ca3083210067';
 const PROFILE_CHANGED_EVENT = 'a0d17000-0000-5000-8000-000000000009';
 
 function renderApp(path, routes = appRoutes) {
@@ -76,21 +88,29 @@ function heading(name) {
   return screen.findByRole('heading', { level: 1, name });
 }
 
-// Entra pelo atalho de demonstração da tela de login.
+// Entra pelo formulário de login, com o usuário de demonstração do perfil,
+// que o stub da API reconhece.
 async function signInAs(profile) {
-  fireEvent.click(
-    await screen.findByRole('button', { name: profileLabels[profile] }),
-  );
+  if (profile === 'family') {
+    // A familiar de demonstração alcança só a Dirce, e a API traz nela o
+    // vínculo de quem consulta.
+    apiStub().use(
+      patientRoutes([
+        apiPatient(DIRCE, {
+          viewerLink: { role: 'family', linkType: 'Filha' },
+        }),
+      ]),
+    );
+  }
+  await fillLogin(credentialsFor(profile));
 }
 
-// Entra pelo formulário de login, com a senha de demonstração.
 async function signInWithForm(email) {
+  await fillLogin({ ...credentialsFor('admin'), email });
+}
+
+async function fillLogin(values) {
   await heading(loginContent.title);
-  const values = {
-    organizationCode: 'ipe-amarelo',
-    email,
-    password: DEMO_PASSWORD,
-  };
   for (const [name, value] of Object.entries(values)) {
     fireEvent.change(
       screen.getByLabelText(accessFields[name].label, { selector: 'input' }),
@@ -101,10 +121,34 @@ async function signInWithForm(email) {
 }
 
 afterEach(() => {
-  resetMockState();
   resetViewport();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+// Todas as áreas vêm da API pelo stub, com as respostas dos fixtures.
+beforeEach(() => {
+  apiStub().use({
+    ...patientRoutes(),
+    ...formRoutes(),
+    ...followUpRoutes(),
+    ...medicationRoutes(),
+    ...alertRoutes(),
+    ...userRoutes([
+      apiUser(HELENA),
+      apiUser(BRUNO),
+      apiUser({
+        id: PATRICIA,
+        name: 'Patrícia Lemos Duarte',
+        email: 'patricia@example.test',
+        cpf: '13579246828',
+        profileCode: 'professional',
+        status: 'inactive',
+      }),
+    ]),
+    ...platformRoutes({ requests: [apiChangeRequest()] }),
+    ...settingsRoutes(),
+  });
 });
 
 describe('rotas', () => {
@@ -269,7 +313,7 @@ describe('rotas', () => {
   });
 
   it('abre a redefinição de senha pelo endereço do link do e-mail, sem sessão', async () => {
-    renderApp(`${PATHS.PASSWORD_RESET}?token=${DEMO_RESET_LINK.token}`);
+    renderApp(`${PATHS.PASSWORD_RESET}?token=token-do-link`);
 
     expect(await heading(resetContent.title)).toBeInTheDocument();
   });
@@ -341,16 +385,17 @@ describe('rotas', () => {
     expect(await heading(navLabels.forms)).toBeInTheDocument();
   });
 
-  it('abre o registro de visita para a cuidadora e o nega a quem não registra', async () => {
+  it('abre o registro de visita para a cuidadora', async () => {
     const router = renderApp(PATHS.LOGIN);
     await signInAs('caregiver');
     await heading(navLabels.patients);
 
     await act(() => router.navigate(patientPath(DIRCE, 'visit')));
     expect(await heading(visitRecordContent.title)).toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: /Rosângela Prado/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Sair' }));
+  it('nega o registro de visita a quem não registra', async () => {
+    const router = renderApp(PATHS.LOGIN);
     await signInAs('professional');
     await heading(navLabels.patients);
     await act(() => router.navigate(patientPath(DIRCE, 'visit')));
@@ -386,33 +431,28 @@ describe('rotas', () => {
     expect(await heading(navLabels.alerts)).toBeInTheDocument();
   });
 
-  it('abre o detalhe do alerta a quem lê alertas e o nega à plataforma', async () => {
+  it('abre o detalhe do alerta a quem lê alertas', async () => {
     const router = renderApp(PATHS.LOGIN);
     await signInAs('professional');
     await heading(navLabels.patients);
 
-    await act(() =>
-      router.navigate(alertPath('a1e70000-0000-5000-8009-000000000001')),
-    );
+    await act(() => router.navigate(alertPath(ABSENCE)));
     expect(await heading('Ausência de registro')).toBeInTheDocument();
 
     await act(() => router.navigate(alertPath('nao-existe')));
     expect(await heading(alertDetailContent.notFound)).toBeInTheDocument();
+  });
 
-    fireEvent.click(
-      screen.getByRole('button', { name: /Rafael Moura Brandão/ }),
-    );
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Sair' }));
+  it('nega o detalhe do alerta à plataforma', async () => {
+    const router = renderApp(PATHS.LOGIN);
     await signInAs('platform_admin');
     // A página inicial da plataforma são as organizações.
     await heading(navLabels.organizations);
-    await act(() =>
-      router.navigate(alertPath('a1e70000-0000-5000-8009-000000000001')),
-    );
+    await act(() => router.navigate(alertPath(ABSENCE)));
     expect(await heading(statusContent.accessDenied.title)).toBeInTheDocument();
   });
 
-  it('abre o painel e o detalhe de um indicador ao administrador e os nega ao profissional', async () => {
+  it('abre o painel e o detalhe de um indicador ao administrador', async () => {
     const router = renderApp(PATHS.LOGIN);
     await signInAs('admin');
     await heading(navLabels.dashboard);
@@ -421,16 +461,17 @@ describe('rotas', () => {
     expect(
       await heading(dashboardIndicatorContent.titles.users),
     ).toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: /Helena Vasconcelos/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Sair' }));
+  it('nega o detalhe de um indicador ao profissional', async () => {
+    const router = renderApp(PATHS.LOGIN);
     await signInAs('professional');
     await heading(navLabels.patients);
     await act(() => router.navigate(dashboardIndicatorPath('users')));
     expect(await heading(statusContent.accessDenied.title)).toBeInTheDocument();
   });
 
-  it('liga a lista de usuários à página do usuário e as nega ao profissional', async () => {
+  it('liga a lista de usuários à página do usuário', async () => {
     const router = renderApp(PATHS.LOGIN);
     await signInAs('admin');
     await heading(navLabels.dashboard);
@@ -439,21 +480,20 @@ describe('rotas', () => {
     expect(
       await screen.findByRole('button', { name: userListContent.newUser }),
     ).toBeInTheDocument();
-    fireEvent.click(
-      await screen.findByRole('link', { name: 'Rafael Moura Brandão' }),
-    );
-    expect(await heading('Rafael Moura Brandão')).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe(userPath(RAFAEL));
+    fireEvent.click(await screen.findByRole('link', { name: BRUNO.name }));
+    expect(await heading(BRUNO.name)).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(userPath(BRUNO.id));
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: /Helena Vasconcelos/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Sair' }));
+  it('nega a página do usuário ao profissional', async () => {
+    const router = renderApp(PATHS.LOGIN);
     await signInAs('professional');
     await heading(navLabels.patients);
-    await act(() => router.navigate(userPath(RAFAEL)));
+    await act(() => router.navigate(userPath(BRUNO.id)));
     expect(await heading(statusContent.accessDenied.title)).toBeInTheDocument();
   });
 
-  it('abre os relatórios pelo menu e pelo detalhe do paciente e os nega à cuidadora', async () => {
+  it('abre os relatórios pelo menu e pelo detalhe do paciente', async () => {
     const router = renderApp(PATHS.LOGIN);
     await signInAs('professional');
     await heading(navLabels.patients);
@@ -469,11 +509,10 @@ describe('rotas', () => {
       await screen.findByRole('heading', { name: 'Dirce Albuquerque Moraes' }),
     ).toBeInTheDocument();
     expect(router.state.location.search).toBe(`?paciente=${DIRCE}`);
+  });
 
-    fireEvent.click(
-      screen.getByRole('button', { name: /Rafael Moura Brandão/ }),
-    );
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Sair' }));
+  it('nega os relatórios à cuidadora', async () => {
+    const router = renderApp(PATHS.LOGIN);
     await signInAs('caregiver');
     await heading(navLabels.patients);
     await act(() => router.navigate(PATHS.REPORTS));
@@ -483,7 +522,8 @@ describe('rotas', () => {
     ).toBeNull();
   });
 
-  it('liga a auditoria ao evento e o evento ao item, e nega a auditoria ao profissional', async () => {
+  it('liga a auditoria ao evento e o evento ao item', async () => {
+    apiStub().use(auditRoutes());
     const router = renderApp(PATHS.LOGIN);
     await signInAs('admin');
     await heading(navLabels.dashboard);
@@ -503,16 +543,17 @@ describe('rotas', () => {
       await screen.findByRole('link', { name: 'Patrícia Lemos Duarte' }),
     );
     expect(await heading('Patrícia Lemos Duarte')).toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: /Helena Vasconcelos/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Sair' }));
+  it('nega o evento de auditoria ao profissional', async () => {
+    const router = renderApp(PATHS.LOGIN);
     await signInAs('professional');
     await heading(navLabels.patients);
     await act(() => router.navigate(auditEventPath(PROFILE_CHANGED_EVENT)));
     expect(await heading(statusContent.accessDenied.title)).toBeInTheDocument();
   });
 
-  it('liga as organizações ao cadastro e à página da organização, e as nega ao administrador da organização', async () => {
+  it('liga as organizações ao cadastro e à página da organização', async () => {
     const router = renderApp(PATHS.LOGIN);
     await signInAs('platform_admin');
     await heading(navLabels.organizations);
@@ -526,19 +567,22 @@ describe('rotas', () => {
     await act(() => router.navigate(PATHS.ORGANIZATIONS));
     const table = await screen.findByRole('table');
     fireEvent.click(
-      await within(table).findByRole('link', { name: 'Clínica Bem Viver' }),
+      await within(table).findByRole('link', { name: SOL_NASCENTE.tradeName }),
     );
-    expect(await heading('Clínica Bem Viver')).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe(organizationPath(BEM_VIVER));
+    expect(await heading(SOL_NASCENTE.tradeName)).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(
+      organizationPath(SOL_NASCENTE.id),
+    );
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: /Caio Furtado/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Sair' }));
+  it('nega as organizações ao administrador da organização', async () => {
+    const router = renderApp(PATHS.LOGIN);
     await signInAs('admin');
     await heading(navLabels.dashboard);
     for (const path of [
       PATHS.ORGANIZATIONS,
       PATHS.ORGANIZATION_NEW,
-      organizationPath(BEM_VIVER),
+      organizationPath(SOL_NASCENTE.id),
     ]) {
       await act(() => router.navigate(path));
       expect(
@@ -548,6 +592,7 @@ describe('rotas', () => {
   });
 
   it('abre as configurações pelo menu e troca a senha pelo menu do usuário, de volta ao login com o aviso', async () => {
+    apiStub().use({ 'PUT /auth/password': () => ({ data: null, meta: {} }) });
     const router = renderApp(PATHS.LOGIN);
     await signInAs('admin');
     await heading(navLabels.dashboard);
@@ -570,7 +615,7 @@ describe('rotas', () => {
       name: changePasswordContent.title,
     });
     const values = {
-      currentPassword: DEMO_PASSWORD,
+      currentPassword: credentialsFor('admin').password,
       newPassword: 'senha-nova-da-helena',
       confirmation: 'senha-nova-da-helena',
     };

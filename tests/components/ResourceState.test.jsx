@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import ResourceState from '../../src/components/ResourceState.jsx';
+import { ApiError } from '../../src/services/apiClient.js';
 import { resourceStateContent } from '../../src/data/patientFields.js';
 
 function renderState(resource) {
@@ -31,6 +32,15 @@ describe('ResourceState', () => {
     expect(screen.getByText('Nenhum paciente.')).toBeInTheDocument();
   });
 
+  it('mostra a mensagem da API no lugar do texto da tela', () => {
+    const message =
+      'Você ainda não tem paciente vinculado. Peça ao profissional responsável para liberar o seu acesso.';
+    renderState({ status: 'empty', data: [], meta: { message } });
+
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.queryByText('Nenhum paciente.')).not.toBeInTheDocument();
+  });
+
   it('mostra o erro com o botão de nova tentativa', () => {
     const retry = vi.fn();
     renderState({ status: 'error', error: new Error('falhou'), retry });
@@ -40,5 +50,25 @@ describe('ResourceState', () => {
       screen.getByRole('button', { name: resourceStateContent.retry }),
     );
     expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('no 422 mostra a mensagem da API, sem nova tentativa', () => {
+    // Limite ou filtro inválido: tentar de novo falharia igual.
+    const message =
+      'O período tem registros demais para um relatório. Escolha um período menor.';
+    const error = new ApiError({
+      status: 422,
+      code: 'REPORT_TOO_MANY_RECORDS',
+      message,
+    });
+    renderState({ status: 'error', error, retry: vi.fn() });
+
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(
+      screen.queryByText(resourceStateContent.error),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: resourceStateContent.retry }),
+    ).not.toBeInTheDocument();
   });
 });

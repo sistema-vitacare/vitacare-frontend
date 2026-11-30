@@ -1,6 +1,6 @@
 # Arquitetura do frontend
 
-Este documento descreve como o frontend do VitaCare é construído: tecnologias, camadas, dados simulados, controle de acesso por perfil, identidade visual, acessibilidade e instalação.
+Este documento descreve como o frontend do VitaCare é construído: tecnologias, camadas, acesso à API, dados dos testes, controle de acesso por perfil, identidade visual, acessibilidade e instalação.
 
 As regras de negócio e a proteção dos dados pertencem à API. O frontend apresenta as informações e oculta o que o perfil não pode fazer, mas isso é apenas interface: a autorização acontece no backend.
 
@@ -31,60 +31,47 @@ As dependências seguem um único sentido: páginas, hooks, serviços, dados.
 | Páginas | `src/pages/` | Uma pasta por tela. Montam o layout e tratam os estados de carregamento, vazio e erro. |
 | Componentes | `src/components/` | Peças usadas em duas ou mais telas. Um trecho vira componente a partir da segunda repetição. |
 | Hooks | `src/hooks/` | Chamam os serviços e entregam dados e estado às páginas. |
-| Serviços | `src/services/` | Único ponto de acesso a dados. |
-| Dados | `src/data/` | Textos da interface e dados simulados. Nenhum texto, lista ou valor fica fixo dentro de componente. |
+| Serviços | `src/services/` | Único ponto de acesso a dados: chamam a API pelo cliente HTTP. |
+| Dados | `src/data/` | Textos da interface. Nenhum texto, lista ou valor fica fixo dentro de componente. |
 | Constantes | `src/constants/` | Rotas, permissões e listas fechadas, como severidades, unidades de dose e tipos de campo. |
 | Estilos | `src/styles/` | Tema do Material UI: cores, tipografia, espaçamentos, raios, sombras e movimento. |
 | Utilitários | `src/utils/` | Funções puras: máscaras, formatação de datas, cálculo de idade. |
 
-## Dados simulados
+## Acesso à API
 
-Os serviços respondem no mesmo formato da API do backend. O utilitário `src/services/mockApi.js` monta essas respostas:
+O cliente HTTP (`src/services/apiClient.js`) é o único ponto que fala com a API. Ele monta o endereço com a origem do `/config.js` e o prefixo `/api/v1`, envia o token da sessão no cabeçalho `Authorization: Bearer` (menos nas rotas públicas, como o login), devolve o corpo de sucesso como `{ data, meta }` e transforma o corpo `{ error, meta }` num `ApiError`, com `status`, `code`, `message`, `detail` e `fields`. A falha sem resposta da API (rede, CORS ou servidor fora do ar) chega às telas como erro com nova tentativa, de código `NETWORK_ERROR`. Arquivos gerados pela API (PDF, CSV e anexo) chegam por `apiDownload`, com o nome lido de `Content-Disposition`, e o anexo vai por `apiUpload`, em `multipart/form-data`. A tela salva o arquivo baixado pelo `saveFile`, sem abri-lo dentro do aplicativo.
 
-- sucesso: `{ data, meta }`, com `meta.requestId` e `meta.timestamp`;
-- listagem: `meta.pagination` com `page`, `limit`, `total` e `totalPages`, página 1 e limite 20 quando não informados, como na API;
-- erro: um `ApiError` com `status`, `code`, `message`, `detail` e `fields`. É o mesmo objeto que o cliente HTTP vai produzir a partir do corpo `{ error, meta }` da API, então as telas tratam erro do mesmo jeito antes e depois da integração.
+Duas respostas mudam a sessão, venham da tela que vierem:
 
-Cada requisição simulada espera um atraso curto, zerado nos testes. A função `failNextRequest` faz a próxima requisição falhar, para exercitar os estados de erro das telas.
+- `401` numa chamada que levava o token da sessão quer dizer que a API encerrou a sessão: logout em outra aba, troca de senha, inatividade de 30 minutos, usuário ou organização inativados. A sessão acaba, e o login mostra o aviso de sessão expirada. O login responde `401` à credencial errada sem token, e isso não encerra nada;
+- `403 TERMS_ACCEPTANCE_REQUIRED` quer dizer que há uma versão do termo de uso ainda não aceita, inclusive uma publicada com a sessão aberta: a sessão passa ao estado `terms`, e as telas levam ao termo.
 
-Os serviços simulados sabem quem consulta pela sessão que o `authService` guarda no login, do mesmo jeito que o cliente HTTP vai guardar o token: a tela não passa o usuário a cada chamada, e a integração não muda a assinatura dos serviços.
+Os valores que entram numa rota, como um id vindo do endereço da tela, passam por `apiPath`, que os escapa: um id forjado como `../users/<id>` vira um id só, que a API recusa, em vez de levar a chamada, com o token da sessão, a outra rota.
+
+Quando uma listagem vem vazia com `meta.message` (a orientação a quem não tem vínculo, o aviso de busca sem resultado), o `ResourceState` mostra a mensagem da API no lugar do texto da tela; sem ela, vale o texto da tela. O detalhe e o histórico do paciente fazem o mesmo na visão consolidada sem registro e na evolução sem medição.
+
+Uma leitura que a API recusa com `422`, por um limite (o relatório com registros demais) ou por um filtro inválido, mostra a mensagem da API no `ResourceState`, sem "Tentar de novo", porque a nova tentativa falharia igual; o "Exportar PDF" dos relatórios faz o mesmo. Os outros erros mostram o texto da tela e a nova tentativa.
+
+O painel e o detalhe de cada indicador mostram a mensagem do `403` do plano sem o painel, com o caminho para as Configurações; a página de relatórios mostra a do plano sem os relatórios gerenciais e continua com o relatório do paciente. Quem não gera relatórios gerenciais nem pede o catálogo deles, que a API recusaria.
+
+A edição do paciente envia só os campos alterados, comparados com o paciente carregado; sem alteração, a tela avisa e não chama a API. Mandar o cadastro inteiro traria de volta, em silêncio, um responsável que outra pessoa trocou durante a edição. A API não tem controle de versão, então duas edições do mesmo campo continuam valendo pelo último salvamento.
+
+Quando a API recusa uma ação porque o item já não está como a tela o carregou, mudado por outra pessoa ou em outra aba (o paciente, o medicamento, a regra de alerta, o usuário ou a organização que já estão na situação pedida, o medicamento ou a regra que saíram do alcance, o vínculo de cuidado revogado, o anexo removido, o alerta já resolvido, o convite já aceito, a solicitação de mudança de plano já decidida ou uma outra já em análise), a tela recarrega o que mostra, fechando o diálogo quando há um, e avisa o que aconteceu num aviso de atenção (`warning`), com a mensagem da API ou o texto da tela, porque tentar de novo falharia igual. Os códigos de cada área ficam no serviço dela.
 
 As telas não chamam os serviços direto. Para ler, usam o hook `useResource`, que devolve um de quatro estados (`loading`, `success`, `empty` ou `error`) e uma função `retry` para tentar de novo depois de uma falha. Para enviar um formulário, usam o `useSubmit`, que devolve `idle`, `submitting`, `success` ou `error`, com os dados, o `meta` e o erro da resposta. A sessão é a exceção: login, primeiro acesso e Sair passam pelo `SessionProvider`, que guarda o resultado.
 
-Os dados simulados ficam em `src/data/mocks/`, com os campos da API, e usam nomes, documentos e contatos inventados. Todo CPF passa nos dígitos verificadores, e todo paciente aponta para um profissional de saúde existente. Nenhum dado pessoal real entra no repositório.
-
-Os dados de acompanhamento seguem as mesmas regras da API, conferidas por teste:
-
-- **Vínculos de cuidado** (`patientLinks.js`): só cuidador e familiar, no papel igual ao perfil, com no máximo um vínculo vigente por pessoa e paciente. O vínculo de profissional responsável vem do campo `responsible` do paciente.
-- **Formulários** (`forms.js`): no formato de `GET /forms/{formId}`, com as versões publicadas guardadas em `versions` (a vigente é a última) e o rascunho vivo da próxima versão em `draft`. Os dados simulados cobrem as situações da API: formulários com versão 1 publicada, um nunca publicado, um com rascunho pendente, um com duas versões e um desativado. Publicar cria a versão seguinte, e os registros antigos continuam ligados à versão que responderam.
-- **Registros de acompanhamento** (`followUps.js`): feitos só por cuidador com vínculo vigente, respondendo a versão vigente de um formulário que vale para o paciente. As datas são relativas ao dia de hoje no fuso de Brasília, porque a evolução da API olha por padrão os últimos 30 dias; com datas fixas, os gráficos ficariam vazios poucas semanas depois. Valores, autores e horários são fixos.
-- **Anexos** (`attachments.js`): enviados pelo autor do registro, depois dele, nos tipos e no tamanho que a API aceita.
-- **Regras de alerta** (`alertRules.js`): no formato de `GET /alert-rules`, sobre campos de número ou de escala da versão vigente de formulários ativos, gerais ou de um paciente do público do formulário, com uma inativa. Os valores de referência são inventados para a demonstração: a API não traz limiar clínico padrão, e quem define cada um é o profissional.
-- **Alertas** (`alerts.js`), nas três origens da API. Os de valor registrado não são escritos à mão: saem das regras simuladas aplicadas aos registros simulados, com a regra do paciente substituindo as gerais do mesmo campo, como na API; o alerta nasce logo depois do envio do registro, e o registro anulado depois disso continua como origem dele. Os lembretes saem da agenda dos medicamentos simulados com lembrete ligado, nas últimas 24 horas. A ausência é a do paciente que passou do prazo do formulário semanal. As mensagens seguem o texto da API (`src/utils/alertMessages.js`). As varreduras por relógio da API, que geram ausências e lembretes, não rodam na sessão simulada: um medicamento cadastrado ou editado na sessão não gera lembrete.
-- **Auditoria** (`auditActions.js` e `auditEvents.js`): o catálogo de ações copiado do backend, na ordem do seletor da Figura 45, e eventos com as datas relativas ao momento da consulta, porque a lista da API olha por padrão os últimos 30 dias. Há eventos de sistema e de outra organização, que o administrador da plataforma vê com os nomes de pessoas mascarados, como na API.
-- **Organizações clientes** (`organizations.js`): a de demonstração e duas outras, cada uma com o termo de vigência do seu plano. A Clínica Bem Viver fica no Basic, com vencimento poucos dias depois da consulta, para o aviso de vencimento aparecer, e com uma solicitação pendente do Enterprise, para a fila da plataforma não nascer vazia. Usuários e pacientes simulados são só da organização de demonstração, contada pelos estados; as outras têm uso em números fixos, e a cadastrada na sessão nasce com o primeiro administrador e nenhum paciente.
-- **Medicamentos** (`medications.js`): só de pacientes ativos, com unidade e via aceitas pela API, um inativo, intervalos e fins variados e um sem lembrete. As datas são fixas: um tratamento encerrado continua encerrado. O próximo horário e o horário coincidente com outro medicamento ativo do paciente dependem do momento da consulta e são calculados nela, pela regra de agenda do backend (`src/utils/medicationSchedule.js`).
-
-O estado que a API guardaria no banco fica nos serviços, e `resetMockState` volta tudo ao início:
-
-- `src/services/patientStore.js`: paciente cadastrado, editado ou inativado e vínculo criado ou revogado; aplica também o alcance de cada perfil e a máscara do familiar;
-- `src/services/formStore.js`: formulário criado, dados alterados, rascunho, publicação e desativação; aplica o alcance do cuidador, que só lê os formulários ativos que valem para os pacientes dele;
-- `src/services/followUpStore.js`: registros feitos e anulados na sessão, por cima dos simulados;
-- `src/services/alertStore.js`: regras criadas e alteradas, alertas dos registros feitos na sessão e resoluções. O registro novo é avaliado uma vez, quando é gravado, com as regras daquele momento, como a API faz logo depois do envio; por isso editar ou inativar uma regra não muda alerta já gerado, e o alerta mostra o nome atual da regra e a situação atual do registro de origem;
-- `src/services/medicationStore.js`: medicamentos cadastrados, editados, inativados e reativados; monta cada um com o próximo horário e o horário coincidente, que a visão geral do paciente também lê;
-- `src/services/userStore.js`: usuários cadastrados por convite, editados, com perfil ou situação trocados e com convite ou senha provisória emitidos; é a fonte dos usuários para o login, os vínculos de cuidado e o profissional responsável;
-- `src/services/organizationStore.js`: organizações cadastradas e editadas na sessão, com a situação; termo de vigência de cada organização, que a atribuição e a aprovação trocam inteiro, como a API; e solicitações de mudança de plano, com as decisões;
-- `src/services/auditStore.js`: as exportações em PDF feitas na sessão, que a API audita. A lista de relatórios recentes, a contagem de cada tipo e a auditoria são montadas por elas, como na API; as outras ações da sessão não geram evento;
-- o serviço de anexos guarda os anexos enviados e removidos.
-
 As regras de conteúdo que a API confere (campos de formulário por tipo, respostas de registro, anexos, medicamentos e regras de alerta) ficam em `src/utils/`, nas mesmas funções que as telas usam para apontar o problema antes do envio.
 
-Na integração, o corpo de cada serviço passa a chamar a rota correspondente da API. Páginas e hooks não mudam.
+## Dados dos testes
 
-Duas alternativas foram descartadas:
+Os testes não chamam a API (`CONTRIBUTING.md`, seção "Testes"). As respostas das rotas são montadas com os dados de `tests/support/data/`, que têm os campos da API: a organização de demonstração, a organização de plataforma e o administrador dela, os usuários, os pacientes, os vínculos de cuidado, os formulários, os registros e os anexos. Os fixtures de `tests/support/fixtures/` montam com eles as sessões dos usuários de demonstração, os pacientes, os formulários, os registros e os eventos de auditoria, e o `tests/support/evolution.js` calcula os indicadores de evolução com as fórmulas da API.
 
-- **Importar os dados simulados direto nas páginas.** A integração exigiria alterar todas as telas.
-- **Interceptar requisições HTTP com Mock Service Worker.** Colocaria no navegador um service worker só para os dados simulados, e o PWA não usa service worker.
+Os dados dos testes usam nomes, documentos e contatos inventados. Todo CPF passa nos dígitos verificadores, e todo paciente aponta para um profissional de saúde existente. Nenhum dado pessoal real entra no repositório. Os vínculos e os dados de acompanhamento seguem as mesmas regras da API, conferidas pelo `tests/support/data.test.js`:
+
+- **Vínculos de cuidado** (`patientLinks.js`): só cuidador e familiar, no papel igual ao perfil, com no máximo um vínculo vigente por pessoa e paciente. O vínculo de profissional responsável vem do campo `responsible` do paciente.
+- **Formulários** (`forms.js`): no formato de `GET /forms/{formId}`, com as versões publicadas guardadas em `versions` (a vigente é a última) e o rascunho vivo da próxima versão em `draft`. Os dados cobrem as situações da API: formulários com versão 1 publicada, um nunca publicado, um com rascunho pendente, um com duas versões e um desativado. Publicar cria a versão seguinte, e os registros antigos continuam ligados à versão que responderam.
+- **Registros de acompanhamento** (`followUps.js`): feitos só por cuidador com vínculo vigente, respondendo a versão vigente de um formulário que vale para o paciente. As datas são relativas ao dia de hoje no fuso de Brasília, porque a evolução da API olha por padrão os últimos 30 dias; com datas fixas, os gráficos ficariam vazios poucas semanas depois. Valores, autores e horários são fixos.
+- **Anexos** (`attachments.js`): enviados pelo autor do registro, depois dele, nos tipos e no tamanho que a API aceita.
 
 ## Sessão, perfis e permissões
 
@@ -96,7 +83,7 @@ Duas alternativas foram descartadas:
 | Familiar | `family` | Consulta do paciente vinculado: cadastro, histórico, evolução, alertas e medicamentos. |
 | Administrador da plataforma | `platform_admin` | Organizações clientes e seus planos, e a auditoria de todas as organizações. |
 
-A matriz de permissões replica `src/modules/Access/access.permissions.ts` do vitacare-backend, que é a fonte oficial. Mudança na matriz do backend precisa ser repetida aqui.
+As permissões da sessão são as efetivas que a API devolve no login e em `GET /profile`. A matriz local (`src/constants/permissions.js`) replica `src/modules/Access/access.permissions.ts` do vitacare-backend, a fonte oficial, e serve aos códigos que as telas consultam e às sessões dos testes; mudança na matriz do backend continua sendo repetida aqui.
 
 As telas consultam permissões, por exemplo `can('patients:create')`, e nunca o nome do perfil. Assim, uma mudança na matriz não exige alterar telas. Conteúdo que depende de uma permissão fica dentro de `RequirePermission`: sem a permissão, o conteúdo não é renderizado e não carrega dados.
 
@@ -104,29 +91,34 @@ Apenas o cuidador registra acompanhamento. O administrador herda as permissões 
 
 Todos os perfis, inclusive o administrador da plataforma, têm `profile:manage`, que só alcança o cadastro de quem está na sessão.
 
-A sessão fica no `SessionProvider` e chega às telas pelo hook `useSession`, em um de quatro estados:
+A sessão fica no `SessionProvider` e chega às telas pelo hook `useSession`, em um de cinco estados:
 
 | Estado | Quando | Duração |
 | --- | --- | --- |
 | `anonymous` | Ninguém entrou, ou saiu pelo Sair. | — |
 | `restricted` | O login respondeu `password_change_required`: usuário convidado, ou com senha provisória a trocar. Só alcança o primeiro acesso e o Sair, e não tem permissões. | 10 minutos, como a sessão restrita da API. |
-| `authenticated` | Sessão normal. | 12 horas, como a sessão normal da API. |
-| `expired` | Uma das duas sessões venceu. Usuário e permissões somem, e o login mostra o aviso de sessão expirada. | Até a próxima entrada. |
+| `terms` | O login respondeu `terms_acceptance_required`, ou uma chamada respondeu `403 TERMS_ACCEPTANCE_REQUIRED`. Só alcança o termo de uso e o Sair, e não tem permissões até o aceite. | A da sessão normal. |
+| `authenticated` | Sessão normal. | 12 horas absolutas e 30 minutos sem atividade, como na API; a inatividade chega como `401`. |
+| `expired` | O prazo da sessão chegou, ou a API respondeu `401` a uma chamada com o token. Usuário e permissões somem, e o login mostra o aviso de sessão expirada. | Até a próxima entrada. |
 
-Enquanto os dados são simulados, o serviço de autenticação (`src/services/authService.js`) reproduz as rotas `auth` da API: login com código da organização, e-mail e senha, bloqueio depois de cinco falhas, primeiro acesso, pedido de recuperação, redefinição pelo link e troca da própria senha. Os usuários de demonstração compartilham uma senha inventada, guardada em `src/data/mocks/credentials.js` e fora do objeto do usuário, porque a API nunca devolve senha. Os atalhos de demonstração do login continuam entrando direto com um usuário de cada perfil. Nos dois caminhos, as permissões vêm da matriz local. A API devolve as permissões efetivas do usuário no login (`data.session`) e em `GET /profile`.
+O serviço de autenticação (`src/services/authService.js`) usa as rotas `auth` e `profile` da API: login com código da organização, e-mail e senha, primeiro acesso, pedido de recuperação, redefinição pelo link, troca da própria senha, Sair e, depois do aceite do termo, a sessão recarregada por `GET /profile`. A sessão do login (`data.session`) chega às telas com o perfil dentro do usuário e o nome fantasia em `tradeName`, o formato que elas já liam. O token e a sessão ficam no `sessionStorage`: recarregar a página, inclusive a recarga automática depois de um deploy, mantém a sessão, e outra aba ou outro navegador não a herdam. O `localStorage` não é usado, porque é compartilhado entre as abas e continua depois que o navegador fecha. O Sair encerra a sessão na tela antes da resposta da API, para que um logout que falhe não prenda ninguém. Bloqueio por tentativas, prazos e mensagens são os da API.
+
+O termo de uso (`/termo-de-uso`) mostra o texto vigente, que a API manda em Markdown com só cinco construções (títulos de dois níveis, parágrafos, listas e negrito); `src/utils/termsMarkdown.js` as lê e a tela as monta em React, sem HTML injetado. O aceite envia a versão exibida: se outra versão saiu durante a leitura, a API recusa, e o texto novo é lido de novo.
 
 ## Rotas e navegação
 
 Os endereços, a permissão de cada tela e os itens do menu ficam em `src/constants/routes.js`; a árvore de rotas, em `src/routes.jsx`.
 
-- **Rotas públicas:** login (`/login`), pedido de recuperação de senha (`/recuperar-senha`) e redefinição pelo link enviado por e-mail (`/redefinir-senha?token=`). Quem já tem sessão e abre o login vai para a página inicial.
+- **Rotas públicas:** login (`/login`), pedido de recuperação de senha (`/recuperar-senha`), redefinição pelo link enviado por e-mail (`/redefinir-senha?token=`) e aceite do convite pelo link enviado por e-mail (`/aceitar-convite?token=`). Os dois endereços dos e-mails são os que a API usa para montar os links (`PASSWORD_RESET_URL` e `INVITATION_ACCEPT_URL`); o token sai só do endereço e não é guardado no navegador. Quem já tem sessão e abre o login vai para a página inicial.
+- **Termo de uso:** `/termo-de-uso` só abre com a sessão no estado `terms`; o aceite libera a mesma sessão e leva à página inicial. O rodapé de todas as telas, inclusive o login, leva à página pública do termo na origem da API (`/termos`), em outra aba.
 - **Primeiro acesso:** `/primeiro-acesso` só abre com a sessão restrita; sem ela, leva ao login. Depois da troca, a API encerra a sessão restrita, e o login abre com o código da organização e o e-mail preenchidos.
-- **Rotas autenticadas:** ficam dentro de `RequireSession`, que leva ao primeiro acesso quem está com a sessão restrita e ao login quem não tem sessão ou está com a sessão expirada; no segundo caso, o login mostra o aviso de sessão expirada (UC01, fluxo alternativo). Cada rota exige a permissão de leitura da sua tela, por `RequirePermission`: sem ela, aparece a página de acesso negado, e a tela não é montada.
+- **Rotas autenticadas:** ficam dentro de `RequireSession`, que leva ao primeiro acesso quem está com a sessão restrita, ao termo de uso quem ainda não aceitou a versão vigente e ao login quem não tem sessão ou está com a sessão expirada; no segundo caso, o login mostra o aviso de sessão expirada (UC01, fluxo alternativo). Cada rota exige a permissão de leitura da sua tela, por `RequirePermission`: sem ela, aparece a página de acesso negado, e a tela não é montada.
 - **Página inicial:** escolhida por permissão, nesta ordem: painel (`dashboard:read`), organizações (`platform_organizations:read`) e pacientes (`patients:read`).
 - **Telas abaixo de um item do menu:** `/pacientes/novo` (cadastro, `patients:create`), `/pacientes/:patientId` (detalhe, `patients:read`), `/pacientes/:patientId/editar` (edição, `patients:update`), `/pacientes/:patientId/historico` (histórico e evolução, `patient_history:read`), `/pacientes/:patientId/registrar` (registro de visita, `follow_ups:create`), `/registros/:followUpId` (detalhe do registro, `patient_history:read`), `/alertas/:alertId` (detalhe do alerta, `alerts:read`), `/formularios/novo` (formulário novo, `forms:create`), `/formularios/:formId` (página do formulário, `forms:read`), `/painel/:indicator` (detalhe de um indicador do painel, `dashboard:read`), `/usuarios/:userId` (página do usuário, `users:read`), `/auditoria/:eventId` (detalhe do evento, `audit_events:read`), `/organizacoes/nova` (cadastro de organização, `platform_organizations:create`) e `/organizacoes/:organizationId` (página da organização, `platform_organizations:read`). Cada uma exige a permissão que a API pede para a ação dela; o item do menu continua marcado nelas.
-- **Listas por paciente (Registros, Medicamentos e Alertas):** a API só lista registros, medicamentos e alertas de um paciente, então essas telas pedem o paciente primeiro, pelo componente `PatientPicker`, e o guardam na query do endereço (`/medicamentos?paciente=…`); quem alcança um paciente só entra direto na lista dele. A escolha oferece os pacientes ativos, como a listagem da API; o paciente inativo que vem no endereço, pelo detalhe dele, é buscado pelo id. A lista de registros usa a lista e os filtros do histórico do paciente, e cada registro leva ao detalhe dele. A de alertas guarda a aba na query (`&aba=critico`), e cada alerta leva ao detalhe dele.
+- **Listas por paciente (Registros e Medicamentos):** a API só lista registros e medicamentos de um paciente, então essas telas pedem o paciente primeiro, pelo componente `PatientPicker`, e o guardam na query do endereço (`/medicamentos?paciente=…`); quem alcança um paciente só entra direto na lista dele. A escolha oferece os pacientes ativos da primeira página da listagem da API, e o texto digitado vai à API como busca, para achar quem não coube nela; a resposta soma-se à primeira página, em vez de substituí-la, porque a busca da API não ignora acento e o filtro da escolha ignora; o paciente inativo que vem no endereço, pelo detalhe dele, é buscado pelo id. O público do formulário usa a mesma busca (`usePatientSearch`), e quem está nele e fora da lista de ativos (inativo, ou além da primeira página) é consultado pelo id, para aparecer pelo nome e não sair do público ao salvar. A lista de registros usa a lista e os filtros do histórico do paciente, e cada registro leva ao detalhe dele. A de alertas não pede o paciente: mostra os alertas de todos os pacientes ao alcance da sessão (`GET /alerts` sem `patientId`, BE-33), com o paciente como filtro opcional (`PatientPicker` com `optional`), os contadores e o número das abas pelo resumo (`GET /alerts/summary`) e as abas abertas na ordem de prioridade; guarda a aba na query (`?aba=critico`), e cada alerta leva ao detalhe dele. O detalhe de um registro mostra os alertas que ele gerou pela mesma lista, com o paciente e a origem `reading`, entre os 100 mais recentes, porque a API não filtra alertas por registro.
+- **Sino de notificações:** fica na barra superior de quem tem `alerts:read`, com o número de notificações não lidas do próprio usuário. O número é pedido ao abrir a aplicação, a cada navegação e depois de cada leitura, pelo `NotificationsProvider` que o `AppShell` monta, sem consulta repetida por intervalo. A caixa abre do sino com as 10 mais recentes; abrir uma notificação a marca como lida e leva ao detalhe do alerta. "Marcar todas como lidas" fica na caixa e, como "Marcar todos como lidos", na tela de alertas, só para o paciente do filtro quando há um. A leitura é de cada usuário: não muda a dos outros nem o estado do alerta.
 - **Regras de alerta:** ficam na página do formulário publicado, sem endereço próprio, e só aparecem para quem tem `alert_rules:manage`, a única permissão que lê as regras na API.
-- **Listagem de pacientes:** busca, condição, situação e página ficam na query do endereço (`?busca=…&condicao=…&situacao=inactive&pagina=2`), para que o "voltar" do navegador e a busca da barra superior abram a lista no mesmo estado. O familiar com um único paciente vinculado vai direto ao acompanhamento dele; a decisão vem do `viewerLink.role` devolvido pela API, e não do nome do perfil.
+- **Listagem de pacientes:** busca, condição, situação e página ficam na query do endereço (`?busca=…&condicao=…&situacao=inactive&pagina=2`), para que o "voltar" do navegador e a busca da barra superior abram a lista no mesmo estado. A busca só com dígitos e pontuação, que é um CPF, vai pelo estado da rota e não pelo endereço, para o documento não ficar no histórico do navegador; a barra superior e o aviso de CPF repetido do cadastro fazem o mesmo (`patientSearch`, em `src/constants/routes.js`). O familiar com um único paciente vinculado vai direto ao acompanhamento dele; a decisão vem do `viewerLink.role` devolvido pela API, e não do nome do perfil.
 - **Painel, relatórios, usuários, auditoria e organizações:** filtros e página ficam na query do endereço, como na listagem de pacientes: o período do painel (`?periodo=7`); o tipo, o paciente, o período e a condição dos relatórios (`?tipo=alertas&de=…&ate=…&condicao=…`); busca, perfil, situação e página dos usuários; busca, período, ação, gravidade, origem, organização e página da auditoria (`?gravidade=warning&pagina=2`); e busca, situação e página das organizações. O detalhe do paciente leva ao relatório dele (`/relatorios?paciente=…`).
 - **Menu:** um item por tela, agrupado em Cuidado, Gestão e Plataforma. Só aparece o item cuja permissão a sessão tem, para que o menu não leve a uma página de acesso negado. A mesma lista alimenta o menu lateral, o menu recolhível e a barra inferior.
 - **Celular:** abaixo de 900 px, o menu lateral vira um menu recolhível, aberto pela barra superior. Quem tem `follow_ups:create` (hoje, apenas o cuidador) navega por uma barra inferior, porque registra visitas com o aparelho na mão.
@@ -178,11 +170,9 @@ O navegador só oferece instalar em contexto seguro (HTTPS ou `localhost`): em p
 | Medicamentos (Figura 41) | "+ Prescrever Med." | "Novo medicamento" | Não há prescrição eletrônica; é o cadastro do UC08. |
 | Medicamentos (Figura 41) | "1× ao dia – manhã" | Quantidade e horários ("2× ao dia · 08:00 e 20:00"), intervalo em dias e próximo horário | A API guarda horários fixos, e não períodos do dia. |
 | Medicamentos (Figura 41) | Dose em teal | Dose no azul-marinho do texto | O teal é a única cor de ação. |
-| Alertas (Figura 42) | Alertas de todos os pacientes numa lista | Lista de um paciente, escolhido primeiro | A tela é anterior à lista da organização, que a API passou a ter no BE-33 (`GET /alerts` sem `patientId`). |
-| Alertas (Figura 42) | "Marcar todos como lidos" e contador no título | Não exibidos | A leitura é da caixa de notificações de cada usuário, e não do alerta (FE-35); o contador do título (`GET /alerts/summary`) é do BE-33, posterior à tela. |
-| Alertas (Figura 42) | Aba "Todos" | Aba "Abertos" | A aba não inclui os resolvidos, que têm aba própria. |
+| Alertas (Figura 42) | Contador ao lado do título | Número na aba "Todos" | O total dos abertos (`open.total` do resumo) fica junto da aba que ele conta, e o título não muda com o filtro. |
 | Alertas (Figura 42) | "Intervenção imediata", "Monitorar de perto" e "Para conhecimento" nos contadores | Só o nome da severidade | Na API, a severidade é só um rótulo, sem interpretação clínica. |
-| Alertas (Figura 42) | Cuidador em cada alerta | Não exibido | Só o alerta de valor registrado tem autor (`followUp.author`); a ausência de registro e o lembrete de medicamento não têm. |
+| Alertas (Figura 42) | Cuidador em cada alerta | "Registrado por" só no alerta de valor registrado | Só ele tem autor (`followUp.author`); a ausência de registro e o lembrete de medicamento não têm. |
 | Alertas (Figura 42) | "Há 14 min" | Data e hora | Como nas outras telas, sem um relógio que atualize a lista. |
 | Alertas (Figura 42) | "Medicamento não administrado" e "Visita agendada não confirmada" | Lembrete de medicamento e ausência de registro | A API não registra tomada de medicamento nem agenda de visitas; as origens são valor registrado, ausência e lembrete. |
 | Registro de visita (Figura 38) | Avisos durante a digitação ("Acima do limite", "Alerta será gerado") | Não exibidos; depois de salvar, o registro mostra os alertas que gerou | O cuidador não lê as regras de alerta, e a resposta do registro não traz os alertas. |
@@ -217,11 +207,11 @@ O navegador só oferece instalar em contexto seguro (HTTPS ou `localhost`): em p
 | Todas | Item "Dashboard" | Item "Painel" | Nome do requisito (RF015, painel operacional) e interface em português. |
 | Todas | Botão "Logout" no rodapé do menu lateral | "Sair" no menu do usuário, na barra superior | A barra superior existe em todos os layouts; a barra inferior do cuidador no celular não tem menu lateral. |
 
-Telas sem protótipo, necessárias para os fluxos da API: primeiro acesso (troca da senha provisória), redefinição da senha pelo link, equipe de cuidado do paciente, lista de registros por paciente, detalhe do registro com anexos e anulação, detalhe do alerta, regras de alerta, detalhe de cada indicador do painel, página do usuário, detalhe do evento de auditoria e, para o administrador da plataforma, organizações e planos.
+Telas sem protótipo, necessárias para os fluxos da API: primeiro acesso (troca da senha provisória), termo de uso e privacidade, aceite do convite pelo link, redefinição da senha pelo link, equipe de cuidado do paciente, lista de registros por paciente, detalhe do registro com anexos e anulação, detalhe do alerta, regras de alerta, detalhe de cada indicador do painel, página do usuário, detalhe do evento de auditoria e, para o administrador da plataforma, organizações e planos.
 
 ## Testes
 
-Os testes usam Vitest e Testing Library e ficam em `tests/`, espelhando as pastas de `src/`. A lógica, como permissões, máscaras, filtros, paginação e montagem de formulários dinâmicos, é escrita com o teste antes do código. As telas são testadas pelo comportamento visível: o que aparece em cada estado (carregando, vazio, erro, com dados) e o que cada perfil pode ou não fazer.
+Os testes usam Vitest e Testing Library e ficam em `tests/`, espelhando as pastas de `src/`. A lógica, como permissões, máscaras, filtros, paginação e montagem de formulários dinâmicos, é escrita com o teste antes do código. As telas são testadas pelo comportamento visível: o que aparece em cada estado (carregando, vazio, erro, com dados) e o que cada perfil pode ou não fazer. Nenhum teste chama a API real: o `fetch` responde por um stub, e cada teste diz qual seria a resposta da API e confere o que a tela pediu ([como contribuir](../CONTRIBUTING.md#testes)).
 
 ## Em aberto
 

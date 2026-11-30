@@ -1,8 +1,8 @@
 // Regras dos campos e dos dados de um formulário, as mesmas da API: o
 // contrato do DTO (422 VALIDATION_FAILED), a coerência de cada campo com o
 // tipo e a unicidade (`formFields.policy.ts` do backend, 422
-// FORM_INVALID_FIELDS). A tela confere antes de enviar e o serviço simulado
-// recusa do mesmo jeito que a API.
+// FORM_INVALID_FIELDS). A tela confere antes de enviar; quem decide é a
+// API.
 import {
   AUDIENCES,
   FIELD_TYPES,
@@ -214,26 +214,6 @@ export function checkFormFields(fields) {
     }
   });
   return errors;
-}
-
-/**
- * A chave enviada tem de existir em `known` (versões publicadas e rascunho
- * vivo do mesmo formulário) e manter o tipo: mudar o tipo é criar campo
- * novo, sem chave.
- */
-export function checkFieldKeys(fields, known) {
-  return fields.flatMap((field, index) => {
-    if (!field.fieldKey) {
-      return [];
-    }
-    const knownType = known.get(field.fieldKey);
-    if (knownType === undefined) {
-      return [{ field: `fields.${index}.fieldKey`, code: 'UNKNOWN' }];
-    }
-    return knownType === field.fieldType
-      ? []
-      : [{ field: `fields.${index}.fieldType`, code: 'TYPE_LOCKED' }];
-  });
 }
 
 function frequencyErrors(frequency) {

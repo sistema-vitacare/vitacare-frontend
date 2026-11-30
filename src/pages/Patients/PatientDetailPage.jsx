@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Button,
   Card,
@@ -38,6 +39,7 @@ import { useResource } from '../../hooks/useResource.js';
 import { useSession } from '../../hooks/useSession.js';
 import { useSubmit } from '../../hooks/useSubmit.js';
 import {
+  PATIENT_STALE_CODES,
   deactivatePatient,
   getPatient,
   getPatientOverview,
@@ -98,11 +100,11 @@ function Counts({ overview }) {
 // importa na visita, e a série completa está no histórico.
 const PREVIOUS_COLUMN = { display: { xs: 'none', sm: 'table-cell' } };
 
-function Measurements({ measurements }) {
+function Measurements({ measurements, emptyMessage }) {
   if (measurements.length === 0) {
     return (
       <Typography color="text.secondary">
-        {content.measurements.empty}
+        {emptyMessage ?? content.measurements.empty}
       </Typography>
     );
   }
@@ -277,7 +279,7 @@ function Overview({ patientId }) {
   const overview = useResource(load);
   return (
     <ResourceState resource={overview}>
-      {(data) => (
+      {(data, meta) => (
         <Stack spacing={2.5}>
           <Counts overview={data} />
           <Box
@@ -292,7 +294,10 @@ function Overview({ patientId }) {
               title={content.measurements.title}
               subtitle={content.measurements.subtitle}
             >
-              <Measurements measurements={data.measurements} />
+              <Measurements
+                measurements={data.measurements}
+                emptyMessage={meta?.message}
+              />
             </SectionCard>
             <Stack spacing={2.5}>
               {data.activeMedications ? (
@@ -324,7 +329,7 @@ function Overview({ patientId }) {
   );
 }
 
-function StatusAction({ patient, onChanged }) {
+function StatusAction({ patient, onChanged, onStale }) {
   const [open, setOpen] = useState(false);
   const active = patient.status === 'active';
   const action = useCallback(
@@ -340,6 +345,11 @@ function StatusAction({ patient, onChanged }) {
     if (!outcome.error) {
       setOpen(false);
       onChanged();
+    } else if (PATIENT_STALE_CODES.includes(outcome.error.code)) {
+      // Outra aba já mudou a situação: tentar de novo falharia igual, então a
+      // confirmação fecha e a página recarrega com o aviso.
+      setOpen(false);
+      onStale(content.statusErrors[outcome.error.code]);
     }
   }
 
@@ -372,7 +382,7 @@ function StatusAction({ patient, onChanged }) {
   );
 }
 
-function PatientDetail({ patient, reload }) {
+function PatientDetail({ patient, reload, notice, onStale, onNoticeClose }) {
   const { can } = useSession();
   const active = patient.status === 'active';
   const actions = (
@@ -405,7 +415,7 @@ function PatientDetail({ patient, reload }) {
         </Button>
       ) : null}
       {can(P.PATIENTS_DEACTIVATE) ? (
-        <StatusAction patient={patient} onChanged={reload} />
+        <StatusAction patient={patient} onChanged={reload} onStale={onStale} />
       ) : null}
       {active && can(P.PATIENTS_UPDATE) ? (
         <Button
@@ -435,6 +445,11 @@ function PatientDetail({ patient, reload }) {
         actions={actions}
       />
       <Stack spacing={2.5}>
+        {notice ? (
+          <Alert severity="warning" onClose={onNoticeClose}>
+            {notice}
+          </Alert>
+        ) : null}
         <PatientSummary patient={patient} />
         {can(P.PATIENT_HISTORY_READ) ? (
           <Overview patientId={patient.id} />
@@ -462,6 +477,13 @@ export default function PatientDetailPage() {
   const { patientId } = useParams();
   const load = useCallback(() => getPatient(patientId), [patientId]);
   const resource = useResource(load);
+  // O aviso fica aqui, fora do que a recarga desmonta.
+  const [notice, setNotice] = useState(null);
+
+  function stale(message) {
+    setNotice(message);
+    resource.retry();
+  }
 
   // A API responde 404 também para paciente fora do alcance, para não
   // revelar que ele existe; a tela trata os dois casos do mesmo jeito.
@@ -484,7 +506,15 @@ export default function PatientDetailPage() {
   }
   return (
     <ResourceState resource={resource}>
-      {(patient) => <PatientDetail patient={patient} reload={resource.retry} />}
+      {(patient) => (
+        <PatientDetail
+          patient={patient}
+          reload={resource.retry}
+          notice={notice}
+          onStale={stale}
+          onNoticeClose={() => setNotice(null)}
+        />
+      )}
     </ResourceState>
   );
 }

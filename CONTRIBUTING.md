@@ -52,6 +52,9 @@ O `npm run verify` precisa terminar sem erro antes da abertura do pull request. 
 - Os testes usam Vitest e Testing Library e ficam em `tests/`, espelhando as pastas de `src/`, com o nome do arquivo testado seguido de `.test.js` ou `.test.jsx`.
 - Telas são testadas pelo que o usuário vê: textos, papéis acessíveis (`getByRole`) e o resultado das interações.
 - Lógica é escrita com o teste antes do código. O primeiro teste roda contra uma função que devolve um valor neutro, e só os casos do comportamento novo podem falhar.
+- Nenhum teste chama a API real. O `tests/setup.js` troca o `fetch` por um stub em todo teste (`tests/support/apiStub.js`), que já responde ao login, ao Sair e ao próprio cadastro dos usuários de demonstração (`tests/support/fixtures/sessions.js`). Cada teste acrescenta as rotas da tela com `apiStub().use({ 'GET /patients': (request) => corpo })` e confere o que a tela pediu com `apiStub().last('GET /patients')`, que traz a query, o corpo e o token.
+- A resposta de cada rota é montada no teste, no formato do manual da API: `apiPage` para listagens, `reply` para outro status, `apiFailure` para erro e `apiFile` para os PDFs, o CSV e os anexos, com o nome no `Content-Disposition`. `apiStub().fail('GET /patients')` faz a próxima chamada daquela rota falhar, sem atingir as outras. O teste não reproduz regra do backend: a API filtra, pagina e confere; o teste diz qual seria a resposta e confere o pedido.
+- Telas autenticadas entram pelo `renderPage` (`tests/support/renderPage.jsx`), que faz o login do perfil pela API respondida pelo stub.
 - Três verificações de projeto rodam junto com os testes: todo arquivo solto em `src/` e toda pasta de `src/` até dois níveis precisam de linha na tabela "Estrutura" do README; o marcador `TODO_PREENCHER`, usado para conteúdo ainda não definido, não pode aparecer em `src/`; e nenhuma cor fixa (hexadecimal, `rgb` ou `hsl`) pode aparecer em `src/` fora de `src/styles/`.
 
 ## Pull requests
@@ -59,7 +62,7 @@ O `npm run verify` precisa terminar sem erro antes da abertura do pull request. 
 - Título de um bloco: número, nome e intervalo de cards. Exemplo: `Bloco 2 — Pacientes (FE-11 a FE-15)`.
 - Título de um card fora de bloco: identificador do card e o que ele entrega. Exemplo: `FE-31 — Alerta do minimatch na cadeia do ESLint`.
 - Corpo: o que muda, como foi verificado e o que ficou de fora.
-- Destino: `develop`. A `main` recebe apenas a `develop`, num pull request aberto quando a `develop` está pronta para produção. Durante a integração com a API, isso só acontece depois que todos os blocos de integração entram; até lá, a produção continua com os dados simulados.
+- Destino: `develop`. A `main` recebe apenas a `develop`, num pull request aberto quando a `develop` está pronta para produção.
 - Merge só com os checks `verify` e `imagem` verdes.
 - Merge pela opção "Create a merge commit". As opções de squash e rebase reescrevem os commits da branch, e o squash junta todos em um só.
 

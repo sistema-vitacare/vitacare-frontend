@@ -103,6 +103,7 @@ function Reading({ alert }) {
           ],
           [reading.rule, alert.rule.name],
           [reading.followUp, visit],
+          [reading.author, alert.followUp.author.name],
         ]}
       />
     </SectionCard>
@@ -225,7 +226,7 @@ export default function AlertDetailPage() {
   function resolved({ alreadyResolved }) {
     setNotice(
       alreadyResolved
-        ? { severity: 'info', text: alertListContent.alreadyResolved }
+        ? { severity: 'warning', text: alertListContent.alreadyResolved }
         : { severity: 'success', text: alertListContent.resolved },
     );
     resource.retry();

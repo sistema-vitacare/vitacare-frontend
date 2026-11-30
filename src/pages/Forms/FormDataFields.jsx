@@ -11,7 +11,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { AUDIENCES, FREQUENCY_UNITS } from '../../constants/formFields.js';
 import {
   audienceLabels,
@@ -22,13 +22,19 @@ import {
   formFieldErrors,
   formPageContent as content,
 } from '../../data/formPage.js';
-import { useResource } from '../../hooks/useResource.js';
-import { listPatients } from '../../services/patientService.js';
+import {
+  usePatientNames,
+  usePatientSearch,
+} from '../../hooks/usePatientSearch.js';
 
-// Os pacientes do público vêm da lista de ativos ao alcance da sessão.
-const PATIENTS_LIMIT = 100;
-const loadPatients = () =>
-  listPatients({ status: 'active', limit: PATIENTS_LIMIT });
+function patientIn(pool, patientId) {
+  return (
+    pool.find((patient) => patient.id === patientId) ?? {
+      id: patientId,
+      name: patientId,
+    }
+  );
+}
 
 function errorText(property, code) {
   if (!code) {
@@ -37,19 +43,9 @@ function errorText(property, code) {
   return formFieldErrors[property]?.[code] ?? formFieldErrors.fallback;
 }
 
-function usePatientNames() {
-  const resource = useResource(loadPatients);
-  const patients = resource.data ?? [];
-  return {
-    patients,
-    nameOf: (patientId) =>
-      patients.find((patient) => patient.id === patientId)?.name ?? patientId,
-  };
-}
-
 /** Dados do formulário em leitura: o cuidador e o formulário desativado. */
 export function FormDataSummary({ form }) {
-  const { nameOf } = usePatientNames();
+  const { known } = usePatientNames(form.patientIds);
   const rows = [
     [content.data.description, form.description || content.data.emptyValue],
     [content.data.trackingType, form.trackingType || content.data.emptyValue],
@@ -57,7 +53,7 @@ export function FormDataSummary({ form }) {
     [
       content.data.audience,
       form.audience === 'patients'
-        ? form.patientIds.map(nameOf).join(', ')
+        ? form.patientIds.map((id) => patientIn(known, id).name).join(', ')
         : audienceLabels.organization,
     ],
   ];
@@ -87,7 +83,19 @@ export function FormDataSummary({ form }) {
  */
 export default function FormDataFields({ values, errors, onChange }) {
   const audienceId = useId();
-  const { patients } = usePatientNames();
+  const { patients, known } = usePatientNames(values.patientIds);
+  const { found, input, setInput, loading } = usePatientSearch(patients);
+  // Quem foi escolhido pela busca guarda o nome mesmo depois que ela muda.
+  const [picked, setPicked] = useState([]);
+  const selected = values.patientIds.map((id) =>
+    patientIn([...known, ...found, ...picked], id),
+  );
+  const options = [
+    ...found,
+    ...selected.filter(
+      (patient) => !found.some((option) => option.id === patient.id),
+    ),
+  ];
   // O erro da regra vence a orientação do campo.
   const field = (property, { helperText, ...props } = {}) => ({
     label: content.data[property],
@@ -178,13 +186,21 @@ export default function FormDataFields({ values, errors, onChange }) {
       {values.audience === 'patients' ? (
         <Autocomplete
           multiple
-          options={patients}
-          value={patients.filter((patient) =>
-            values.patientIds.includes(patient.id),
-          )}
-          onChange={(_, selected) =>
-            onChange({ patientIds: selected.map((patient) => patient.id) })
-          }
+          options={options}
+          value={selected}
+          onChange={(_, chosen) => {
+            setPicked(chosen);
+            onChange({ patientIds: chosen.map((patient) => patient.id) });
+          }}
+          // O valor é refeito a cada render, e o MUI apaga o texto por isso
+          // (`reset`); o texto só muda pela digitação, pela escolha e ao sair.
+          inputValue={input}
+          onInputChange={(_, text, reason) => {
+            if (reason !== 'reset') {
+              setInput(text);
+            }
+          }}
+          loading={loading}
           getOptionLabel={(patient) => patient.name}
           isOptionEqualToValue={(option, value) => option.id === value.id}
           noOptionsText={content.data.noPatients}
