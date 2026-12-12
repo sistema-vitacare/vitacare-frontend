@@ -33,7 +33,7 @@ export default function SessionProvider({ children }) {
   const [state, setState] = useState(() => stateFor(restoreSession()));
 
   // A API encerra a sessão (401 de qualquer chamada, inclusive pela
-  // inatividade de 30 minutos) ou pede o termo novo (403) sem que a tela
+  // inatividade de 12 horas) ou pede o termo novo (403) sem que a tela
   // saiba: o serviço de autenticação avisa, e a sessão muda aqui.
   useEffect(
     () =>

@@ -43,7 +43,7 @@ O cliente HTTP (`src/services/apiClient.js`) é o único ponto que fala com a AP
 
 Duas respostas mudam a sessão, venham da tela que vierem:
 
-- `401` numa chamada que levava o token da sessão quer dizer que a API encerrou a sessão: logout em outra aba, troca de senha, inatividade de 30 minutos, usuário ou organização inativados. A sessão acaba, e o login mostra o aviso de sessão expirada. O login responde `401` à credencial errada sem token, e isso não encerra nada;
+- `401` numa chamada que levava o token da sessão quer dizer que a API encerrou a sessão: logout em outra aba, troca de senha, inatividade de 12 horas (30 minutos até 2026-12-12), usuário ou organização inativados. A sessão acaba, e o login mostra o aviso de sessão expirada. O login responde `401` à credencial errada sem token, e isso não encerra nada;
 - `403 TERMS_ACCEPTANCE_REQUIRED` quer dizer que há uma versão do termo de uso ainda não aceita, inclusive uma publicada com a sessão aberta: a sessão passa ao estado `terms`, e as telas levam ao termo.
 
 Os valores que entram numa rota, como um id vindo do endereço da tela, passam por `apiPath`, que os escapa: um id forjado como `../users/<id>` vira um id só, que a API recusa, em vez de levar a chamada, com o token da sessão, a outra rota.
@@ -98,7 +98,7 @@ A sessão fica no `SessionProvider` e chega às telas pelo hook `useSession`, em
 | `anonymous` | Ninguém entrou, ou saiu pelo Sair. | — |
 | `restricted` | O login respondeu `password_change_required`: usuário convidado, ou com senha provisória a trocar. Só alcança o primeiro acesso e o Sair, e não tem permissões. | 10 minutos, como a sessão restrita da API. |
 | `terms` | O login respondeu `terms_acceptance_required`, ou uma chamada respondeu `403 TERMS_ACCEPTANCE_REQUIRED`. Só alcança o termo de uso e o Sair, e não tem permissões até o aceite. | A da sessão normal. |
-| `authenticated` | Sessão normal. | 12 horas absolutas e 30 minutos sem atividade, como na API; a inatividade chega como `401`. |
+| `authenticated` | Sessão normal. | 12 horas absolutas e 12 horas sem atividade, como na API; a inatividade chega como `401`. |
 | `expired` | O prazo da sessão chegou, ou a API respondeu `401` a uma chamada com o token. Usuário e permissões somem, e o login mostra o aviso de sessão expirada. | Até a próxima entrada. |
 
 O serviço de autenticação (`src/services/authService.js`) usa as rotas `auth` e `profile` da API: login com código da organização, e-mail e senha, primeiro acesso, pedido de recuperação, redefinição pelo link, troca da própria senha, Sair e, depois do aceite do termo, a sessão recarregada por `GET /profile`. A sessão do login (`data.session`) chega às telas com o perfil dentro do usuário e o nome fantasia em `tradeName`, o formato que elas já liam. O token e a sessão ficam no `sessionStorage`: recarregar a página, inclusive a recarga automática depois de um deploy, mantém a sessão, e outra aba ou outro navegador não a herdam. O `localStorage` não é usado, porque é compartilhado entre as abas e continua depois que o navegador fecha. O Sair encerra a sessão na tela antes da resposta da API, para que um logout que falhe não prenda ninguém; antes do `POST /auth/logout`, ele revoga a inscrição de push deste aparelho com o mesmo token e a desfaz no navegador ([Notificações no aparelho](#notificações-no-aparelho-push)). Bloqueio por tentativas, prazos e mensagens são os da API.
