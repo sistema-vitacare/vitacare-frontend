@@ -8,6 +8,7 @@ import {
   normalizeOrganizationCode,
 } from '../utils/authValidation.js';
 import { apiGet, apiPost, apiPut, configureApiSession } from './apiClient.js';
+import { disablePush } from './pushService.js';
 
 export const SESSION_STATES = Object.freeze({
   AUTHENTICATED: 'authenticated',
@@ -195,11 +196,18 @@ export async function refreshSession() {
 /**
  * Sai pela API. A sessão termina na tela antes da resposta: o logout que
  * falha ou responde 401 não deixa ninguém preso numa sessão.
+ *
+ * O push deste aparelho para antes do logout, com o mesmo token: depois
+ * dele, a API não aceitaria a revogação, e o aparelho continuaria recebendo
+ * os alertas de quem saiu. A falha da revogação não impede o Sair. A sessão
+ * que expira por inatividade não passa por aqui e mantém o push, que chega
+ * com o app fechado.
  */
 export async function endSession() {
   const token = load()?.token;
   save(null);
   if (token) {
+    await disablePush({ token, force: true }).catch(() => null);
     await apiPost('/auth/logout', undefined, { token }).catch(() => null);
   }
   return { data: null, meta: {} };
