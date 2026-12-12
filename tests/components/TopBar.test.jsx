@@ -1,4 +1,10 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import NotificationsProvider from '../../src/components/NotificationsProvider.jsx';
 import TopBar from '../../src/components/TopBar.jsx';
@@ -6,11 +12,18 @@ import { PATHS, alertPath } from '../../src/constants/routes.js';
 import { notificationBellContent as bell } from '../../src/data/alertPages.js';
 import { changePasswordContent } from '../../src/data/access.js';
 import { profileLabels } from '../../src/data/profiles.js';
+import { pushSectionContent as push } from '../../src/data/pushNotifications.js';
 import { topBarSearchContent } from '../../src/data/patientList.js';
 import { renderPage } from '../support/renderPage.jsx';
 import { resetViewport } from '../support/viewport.js';
 import { apiPage, apiStub } from '../support/apiStub.js';
 import { allAlerts, apiNotification } from '../support/fixtures/alerts.js';
+import { demoUser } from '../support/fixtures/sessions.js';
+import {
+  PUSH_ENDPOINT,
+  fakePushBrowser,
+  resetPushBrowser,
+} from '../support/pushBrowser.js';
 
 const PROFILES = [
   'admin',
@@ -32,6 +45,7 @@ function renderTopBar(profile) {
 
 afterEach(() => {
   resetViewport();
+  resetPushBrowser();
 });
 
 describe('busca da barra superior', () => {
@@ -241,5 +255,116 @@ describe('sino de notificações', () => {
     expect(
       within(box).getByRole('button', { name: bell.readAll }),
     ).toBeDisabled();
+  });
+});
+
+describe('notificações neste aparelho no menu do usuário', () => {
+  function renderWithSettings(profile) {
+    return renderPage(
+      [
+        { path: PATHS.DASHBOARD, element: <TopBar /> },
+        { path: PATHS.SETTINGS, element: <p>Configurações</p> },
+      ],
+      { profile, path: PATHS.DASHBOARD },
+    );
+  }
+
+  it('leva às Configurações quem lê alertas, inclusive a cuidadora da barra inferior', async () => {
+    const router = renderWithSettings('caregiver');
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Rosângela Prado/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: push.menuItem }),
+    );
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(PATHS.SETTINGS),
+    );
+  });
+
+  it('não aparece para o administrador da plataforma, que não lê alertas', async () => {
+    renderWithSettings('platform_admin');
+
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: /Administrador da plataforma/,
+      }),
+    );
+
+    expect(
+      await screen.findByRole('menuitem', {
+        name: changePasswordContent.menuItem,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: push.menuItem })).toBeNull();
+  });
+});
+
+describe('push com o app aberto', () => {
+  const UNREAD = 'GET /notifications/unread-count';
+  const SUBSCRIBE = 'POST /notifications/push-subscriptions';
+
+  function renderProvider(profile) {
+    return renderPage(
+      [
+        {
+          path: PATHS.DASHBOARD,
+          element: (
+            <NotificationsProvider>
+              <TopBar />
+            </NotificationsProvider>
+          ),
+        },
+      ],
+      { profile, path: PATHS.DASHBOARD },
+    );
+  }
+
+  it('atualiza o contador do sino quando o service worker avisa um push', async () => {
+    let count = 1;
+    apiStub().use({
+      [UNREAD]: () => ({ data: { unread: count }, meta: {} }),
+    });
+    const browser = fakePushBrowser();
+    renderProvider('family');
+    await screen.findByRole('button', { name: 'Notificações, 1 não lida' });
+
+    count = 2;
+    act(() => browser.postMessage({ type: 'vitacare:push' }));
+
+    expect(
+      await screen.findByRole('button', { name: 'Notificações, 2 não lidas' }),
+    ).toBeVisible();
+  });
+
+  it('repete a inscrição do aparelho ao entrar, com o token de quem entrou', async () => {
+    apiStub().use({
+      [UNREAD]: () => ({ data: { unread: 0 }, meta: {} }),
+      [SUBSCRIBE]: () => ({
+        data: { id: 'inscricao-1', createdAt: '2026-12-11T12:00:00.000Z' },
+        meta: {},
+      }),
+    });
+    fakePushBrowser({ permission: 'granted', subscribed: true });
+    renderProvider('professional');
+
+    await waitFor(() => expect(apiStub().last(SUBSCRIBE)).toBeDefined());
+    expect(apiStub().last(SUBSCRIBE)).toMatchObject({
+      token: `token-${demoUser('professional').id}`,
+      body: { endpoint: PUSH_ENDPOINT },
+    });
+    expect(
+      apiStub().requests.filter(({ key }) => key === SUBSCRIBE),
+    ).toHaveLength(1);
+  });
+
+  it('não registra a inscrição de quem não lê alertas', async () => {
+    fakePushBrowser({ permission: 'granted', subscribed: true });
+    renderProvider('platform_admin');
+
+    await screen.findByRole('button', { name: /Administrador da plataforma/ });
+    expect(apiStub().last(SUBSCRIBE)).toBeUndefined();
   });
 });
