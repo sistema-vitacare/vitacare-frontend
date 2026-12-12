@@ -18,6 +18,7 @@ import {
 } from '../src/constants/routes.js';
 import { accessFields, changePasswordContent } from '../src/data/access.js';
 import { auditListContent } from '../src/data/auditPages.js';
+import { pushSectionContent } from '../src/data/pushNotifications.js';
 import { organizationSectionContent } from '../src/data/settingsPages.js';
 import { alertDetailContent } from '../src/data/alertPages.js';
 import { dashboardIndicatorContent } from '../src/data/dashboardPages.js';
@@ -63,7 +64,6 @@ import {
   apiUser,
   userRoutes,
 } from './support/fixtures/users.js';
-
 await preloadPages();
 
 const HOUR = 60 * 60 * 1000;
@@ -589,6 +589,23 @@ describe('rotas', () => {
         await heading(statusContent.accessDenied.title),
       ).toBeInTheDocument();
     }
+  });
+
+  it('abre as configurações à cuidadora pelo endereço, só com as notificações, sem item no menu', async () => {
+    const router = renderApp(PATHS.LOGIN);
+    await signInAs('caregiver');
+    await heading(navLabels.patients);
+
+    expect(screen.queryByRole('link', { name: navLabels.settings })).toBeNull();
+    await act(() => router.navigate(PATHS.SETTINGS));
+
+    expect(await heading(navLabels.settings)).toBeInTheDocument();
+    expect(
+      await screen.findByRole('region', { name: pushSectionContent.title }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('region', { name: organizationSectionContent.title }),
+    ).toBeNull();
   });
 
   it('abre as configurações pelo menu e troca a senha pelo menu do usuário, de volta ao login com o aviso', async () => {

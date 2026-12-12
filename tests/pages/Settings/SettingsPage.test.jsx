@@ -16,7 +16,13 @@ import {
   planSectionContent as plan,
   settingsContent as content,
 } from '../../../src/data/settingsPages.js';
+import {
+  pushSectionContent as push,
+  pushErrorContent as pushErrors,
+  pushStateContent as pushStates,
+} from '../../../src/data/pushNotifications.js';
 import SettingsPage from '../../../src/pages/Settings/SettingsPage.jsx';
+import { PUSH_STATES } from '../../../src/utils/webPush.js';
 import { apiFailure, apiStub, reply } from '../../support/apiStub.js';
 import {
   BASIC,
@@ -27,6 +33,13 @@ import {
   apiOrganizationPlan,
   settingsRoutes,
 } from '../../support/fixtures/organizations.js';
+import {
+  PUSH_ENDPOINT,
+  PUSH_KEYS,
+  VAPID_PUBLIC_KEY,
+  fakePushBrowser,
+  resetPushBrowser,
+} from '../../support/pushBrowser.js';
 import { renderPage } from '../../support/renderPage.jsx';
 import { resetViewport } from '../../support/viewport.js';
 
@@ -89,6 +102,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetViewport();
+  resetPushBrowser();
   vi.useRealTimers();
 });
 
@@ -513,5 +527,235 @@ describe('administrador da plataforma', () => {
       screen.queryByRole('region', { name: plan.title }),
     ).not.toBeInTheDocument();
     expect(planLoads()).toBe(0);
+  });
+});
+
+describe('notificações neste aparelho', () => {
+  const CONFIG = 'GET /notifications/push/config';
+  const SUBSCRIBE = 'POST /notifications/push-subscriptions';
+  const REVOKE = 'POST /notifications/push-subscriptions/revoke';
+
+  function servePush({ enabled = true } = {}) {
+    apiStub().use({
+      [CONFIG]: () => ({
+        data: { enabled, publicKey: enabled ? VAPID_PUBLIC_KEY : null },
+        meta: {},
+      }),
+      [SUBSCRIBE]: () => ({
+        data: { id: 'inscricao-1', createdAt: '2026-12-11T12:00:00.000Z' },
+        meta: {},
+      }),
+      [REVOKE]: () => ({ data: null, meta: {} }),
+    });
+  }
+
+  const pushRegion = () => region(push.title);
+  const stateText = (state) => pushStates[state].text;
+
+  it('é a única seção da cuidadora, sem pedir organização nem plano', async () => {
+    servePush();
+    fakePushBrowser();
+    renderSettings({ profile: 'caregiver' });
+
+    const section = await pushRegion();
+    expect(
+      await within(section).findByText(stateText(PUSH_STATES.AVAILABLE)),
+    ).toBeInTheDocument();
+    expect(
+      within(section).getByRole('button', { name: push.enable }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByRole('region', { name: organizationSection.title }),
+    ).toBeNull();
+    expect(screen.queryByRole('region', { name: plan.title })).toBeNull();
+    expect(apiStub().last('GET /organizations/me')).toBeUndefined();
+    expect(apiStub().last(PLAN)).toBeUndefined();
+  });
+
+  it('ativa no clique e registra só o endpoint e as chaves na API', async () => {
+    servePush();
+    const browser = fakePushBrowser();
+    renderSettings({ profile: 'family' });
+    const section = await pushRegion();
+
+    fireEvent.click(
+      await within(section).findByRole('button', { name: push.enable }),
+    );
+
+    expect(await within(section).findByText(push.enabled)).toBeVisible();
+    expect(
+      within(section).getByText(stateText(PUSH_STATES.ACTIVE)),
+    ).toBeInTheDocument();
+    expect(
+      within(section).getByRole('button', { name: push.disable }),
+    ).toBeInTheDocument();
+    expect(browser.notification.requestPermission).toHaveBeenCalledTimes(1);
+    expect(apiStub().last(SUBSCRIBE).body).toEqual({
+      endpoint: PUSH_ENDPOINT,
+      keys: PUSH_KEYS,
+    });
+  });
+
+  it('desativa revogando na API e desinscrevendo o aparelho', async () => {
+    servePush();
+    const browser = fakePushBrowser({
+      permission: 'granted',
+      subscribed: true,
+    });
+    renderSettings({ profile: 'professional' });
+    const section = await pushRegion();
+
+    fireEvent.click(
+      await within(section).findByRole('button', { name: push.disable }),
+    );
+
+    expect(await within(section).findByText(push.disabled)).toBeVisible();
+    expect(
+      within(section).getByRole('button', { name: push.enable }),
+    ).toBeInTheDocument();
+    expect(apiStub().last(REVOKE).body).toEqual({ endpoint: PUSH_ENDPOINT });
+    expect(browser.state.subscription).toBeNull();
+  });
+
+  it('orienta a instalar no iPhone fora do app, sem botão e sem erro', async () => {
+    servePush();
+    fakePushBrowser({ ios: true, standalone: false, supported: false });
+    renderSettings({ profile: 'caregiver' });
+    const section = await pushRegion();
+
+    expect(
+      await within(section).findByText(
+        stateText(PUSH_STATES.IOS_REQUIRES_INSTALL),
+      ),
+    ).toBeInTheDocument();
+    const steps = within(section).getAllByRole('listitem');
+    expect(steps[0]).toHaveTextContent('Adicionar à Tela de Início');
+    expect(within(section).queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(apiStub().last(CONFIG)).toBeUndefined();
+  });
+
+  it('explica como liberar a permissão negada', async () => {
+    servePush();
+    fakePushBrowser({ permission: 'denied' });
+    renderSettings({ profile: 'family' });
+    const section = await pushRegion();
+
+    expect(
+      await within(section).findByText(stateText(PUSH_STATES.DENIED)),
+    ).toBeInTheDocument();
+    expect(within(section).getAllByRole('listitem').length).toBeGreaterThan(1);
+    expect(within(section).queryByRole('button')).toBeNull();
+  });
+
+  it('avisa o push desligado no servidor, sem oferecer a ativação', async () => {
+    servePush({ enabled: false });
+    fakePushBrowser();
+    renderSettings({ profile: 'family' });
+    const section = await pushRegion();
+
+    expect(
+      await within(section).findByText(stateText(PUSH_STATES.SERVER_DISABLED)),
+    ).toBeInTheDocument();
+    expect(within(section).queryByRole('button')).toBeNull();
+  });
+
+  it('mostra a recusa da API em português, sem o texto técnico, e continua oferecendo ativar', async () => {
+    servePush();
+    apiStub().use({
+      [SUBSCRIBE]: () =>
+        apiFailure(
+          422,
+          'NOTIFICATION_PUSH_ENDPOINT_NOT_ALLOWED',
+          'Host do endpoint fora da lista de servicos de push.',
+        ),
+    });
+    fakePushBrowser();
+    renderSettings({ profile: 'caregiver' });
+    const section = await pushRegion();
+
+    fireEvent.click(
+      await within(section).findByRole('button', { name: push.enable }),
+    );
+
+    expect(
+      await within(section).findByText(pushErrors.endpointNotAllowed),
+    ).toBeVisible();
+    expect(within(section).queryByText(/Host do endpoint/)).toBeNull();
+    expect(
+      within(section).getByRole('button', { name: push.enable }),
+    ).toBeEnabled();
+  });
+
+  it('trata o 403 da API com uma mensagem própria', async () => {
+    servePush();
+    apiStub().use({
+      [SUBSCRIBE]: () =>
+        apiFailure(403, 'AUTH_FORBIDDEN', 'Acesso negado ao recurso.'),
+    });
+    fakePushBrowser();
+    renderSettings({ profile: 'caregiver' });
+    const section = await pushRegion();
+
+    fireEvent.click(
+      await within(section).findByRole('button', { name: push.enable }),
+    );
+
+    expect(
+      await within(section).findByText(pushErrors.forbidden),
+    ).toBeVisible();
+  });
+
+  it('passa ao push desligado quando a API responde 409 na ativação', async () => {
+    servePush();
+    apiStub().use({
+      [SUBSCRIBE]: () =>
+        apiFailure(409, 'NOTIFICATION_PUSH_DISABLED', 'Push desligado.'),
+    });
+    fakePushBrowser();
+    renderSettings({ profile: 'caregiver' });
+    const section = await pushRegion();
+
+    fireEvent.click(
+      await within(section).findByRole('button', { name: push.enable }),
+    );
+
+    expect(
+      await within(section).findByText(stateText(PUSH_STATES.SERVER_DISABLED)),
+    ).toBeInTheDocument();
+  });
+
+  it('confere de novo depois de não conseguir ler a configuração', async () => {
+    servePush();
+    apiStub().fail(CONFIG);
+    fakePushBrowser();
+    renderSettings({ profile: 'caregiver' });
+    const section = await pushRegion();
+
+    fireEvent.click(
+      await within(section).findByRole('button', { name: push.retry }),
+    );
+
+    expect(
+      await within(section).findByText(stateText(PUSH_STATES.AVAILABLE)),
+    ).toBeInTheDocument();
+  });
+
+  it('aparece para o administrador junto da organização e do plano', async () => {
+    renderSettings();
+
+    await region(organizationSection.title);
+    const section = await pushRegion();
+    // O jsdom não tem service worker nem PushManager.
+    expect(
+      await within(section).findByText(stateText(PUSH_STATES.UNSUPPORTED)),
+    ).toBeInTheDocument();
+  });
+
+  it('não aparece para o administrador da plataforma, que não lê alertas', async () => {
+    renderSettings({ profile: 'platform_admin' });
+
+    await region(organizationSection.title);
+    expect(screen.queryByRole('region', { name: push.title })).toBeNull();
   });
 });
