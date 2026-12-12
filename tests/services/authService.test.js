@@ -22,12 +22,18 @@ import {
   invitedUser,
   sessionHandlers,
 } from '../support/fixtures/sessions.js';
+import {
+  PUSH_ENDPOINT,
+  fakePushBrowser,
+  resetPushBrowser,
+} from '../support/pushBrowser.js';
 
 const admin = credentialsFor('admin');
 const invited = { ...admin, email: invitedUser.email };
 
 afterEach(() => {
   vi.useRealTimers();
+  resetPushBrowser();
 });
 
 describe('authService', () => {
@@ -225,6 +231,52 @@ describe('authService', () => {
     await endSession();
 
     expect(currentViewer()).toBeNull();
+  });
+
+  it('para o push do aparelho antes do logout, com o token da sessão', async () => {
+    const REVOKE = 'POST /notifications/push-subscriptions/revoke';
+    await login(admin);
+    apiStub().use({ [REVOKE]: () => ({ data: null, meta: {} }) });
+    const browser = fakePushBrowser({
+      permission: 'granted',
+      subscribed: true,
+    });
+
+    await endSession();
+
+    const keys = apiStub().requests.map(({ key }) => key);
+    expect(keys.indexOf(REVOKE)).toBeGreaterThan(-1);
+    expect(keys.indexOf(REVOKE)).toBeLessThan(
+      keys.indexOf('POST /auth/logout'),
+    );
+    expect(apiStub().last(REVOKE)).toMatchObject({
+      token: `token-${demoUser('admin').id}`,
+      body: { endpoint: PUSH_ENDPOINT },
+    });
+    expect(browser.state.subscription).toBeNull();
+  });
+
+  it('sai e desinscreve o aparelho mesmo com a revogação falhando', async () => {
+    const REVOKE = 'POST /notifications/push-subscriptions/revoke';
+    await login(admin);
+    apiStub().use({
+      [REVOKE]: () =>
+        apiFailure(401, 'AUTH_UNAUTHENTICATED', 'Autenticação necessária.'),
+    });
+    const browser = fakePushBrowser({
+      permission: 'granted',
+      subscribed: true,
+    });
+    const listener = vi.fn();
+    subscribeSession(listener);
+
+    await endSession();
+
+    expect(apiStub().last('POST /auth/logout')).toBeDefined();
+    expect(browser.state.subscription).toBeNull();
+    expect(currentViewer()).toBeNull();
+    // O 401 da revogação do Sair não vira sessão expirada.
+    expect(listener).not.toHaveBeenCalled();
   });
 
   it('conclui o primeiro acesso com o token da sessão restrita e encerra a sessão', async () => {

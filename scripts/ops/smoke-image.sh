@@ -115,6 +115,13 @@ check "asset inexistente 404, sem cair no index.html" [ "$(get /assets/nao-exist
 check "/manifest.webmanifest 200" [ "$(get /manifest.webmanifest)" = "200" ]
 check "manifesto como application/manifest+json" sh -c "grep -i '^content-type:' '$work/headers' | grep -q 'application/manifest+json'"
 
+# O service worker do push: JavaScript na raiz, revalidado a cada conferência
+# e nunca o index.html do SPA.
+check "/sw.js 200" [ "$(get /sw.js)" = "200" ]
+check "/sw.js como application/javascript" sh -c "grep -i '^content-type:' '$work/headers' | grep -q 'application/javascript'"
+check "/sw.js com Cache-Control no-cache" [ "$(header Cache-Control)" = "no-cache" ]
+check "/sw.js é o service worker, e não o index.html" sh -c "grep -q \"addEventListener('push'\" '$work/body' && ! grep -q '<div id=\"root\">' '$work/body'"
+
 # 6. Só GET e HEAD.
 check "POST recusado com 405" [ "$(get / -X POST)" = "405" ]
 

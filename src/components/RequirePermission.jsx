@@ -1,9 +1,9 @@
 import { useSession } from '../hooks/useSession.js';
 
 /**
- * Renderiza `children` só quando a sessão tem `permission`; senão, renderiza
- * `fallback`. O conteúdo protegido nem chega a montar, então também não
- * dispara a carga de dados.
+ * Renderiza `children` só quando a sessão tem `permission` (ou uma das
+ * permissões, numa lista); senão, renderiza `fallback`. O conteúdo
+ * protegido nem chega a montar, então também não dispara a carga de dados.
  */
 export default function RequirePermission({
   permission,
@@ -11,5 +11,6 @@ export default function RequirePermission({
   children,
 }) {
   const { can } = useSession();
-  return can(permission) ? children : fallback;
+  const allowed = [].concat(permission).some((code) => can(code));
+  return allowed ? children : fallback;
 }

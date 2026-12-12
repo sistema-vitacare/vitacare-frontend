@@ -202,7 +202,10 @@ export const appRoutes = [
                   },
                   ...NAV_ITEMS.map((item) => ({
                     path: item.path,
-                    element: protect(item.permission, screenFor(item)),
+                    element: protect(
+                      item.access ?? item.permission,
+                      screenFor(item),
+                    ),
                   })),
                   ...subpages.map((page) => ({
                     path: page.path,

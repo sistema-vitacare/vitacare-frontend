@@ -28,7 +28,7 @@ log de acesso JSON (level_name) → Alloy → Loki · cAdvisor → Prometheus ·
 | --- | --- |
 | `Dockerfile` | estágio `build` (Node 24, `npm ci`, `vite build`, `.gz` pré-comprimidos, `version.txt`) e estágio `runtime` (nginx sem root, só os estáticos) |
 | `.dockerignore` | lista de permissão: só entra no build o que o Dockerfile copia |
-| `docker/nginx/templates/default.conf.template` | servidor na 1040: SPA, cache, gzip, log JSON, `/healthz`, `/config.js`, `/version.txt` |
+| `docker/nginx/templates/default.conf.template` | servidor na 1040: SPA, cache, gzip, log JSON, `/healthz`, `/config.js`, `/version.txt`, `/sw.js` |
 | `docker/nginx/templates/security-headers.inc.template` | CSP e demais cabeçalhos de segurança |
 | `docker/entrypoint.d/05-vitacare-env.sh` | valida `API_URL` e o tmpfs antes de o nginx subir |
 | `docker-compose.prod.yml` | o que a stack do Portainer lê |
@@ -52,11 +52,13 @@ A mesma imagem serve qualquer ambiente; nada da VPS entra no build. Na subida, o
 | --- | --- | --- |
 | `/assets/*` | arquivo com hash no nome, `.gz` pré-comprimido; inexistente responde `404` | 1 ano, `immutable` |
 | `/config.js` | configuração gerada da `API_URL` | `no-store` |
+| `/sw.js` | service worker do push, como `application/javascript`; inexistente responde `404`, e não o `index.html` | `no-cache` (revalida por ETag) |
 | `/version.txt` | commit da imagem | `no-store` |
 | `/healthz` | `ok` | `no-store` |
 | qualquer outro | arquivo de `public/` ou, se não existir, o `index.html` (rotas do React Router) | `no-cache` (revalida por ETag) |
 
 - Só `GET` e `HEAD`; os demais métodos respondem `405`.
+- O `/sw.js` tem `location` própria: o service worker precisa sair como JavaScript, e o navegador revalida o arquivo a cada conferência de atualização. O `worker-src 'self'` da CSP já o libera. O push depende do HTTPS (o navegador só registra service worker em contexto seguro) e das chaves VAPID na API (`WEB_PUSH_ENABLED`, `WEB_PUSH_PUBLIC_KEY` e a privada, no deploy do backend); o frontend não tem variável de push.
 - O asset inexistente responde `404`, e não o `index.html`: depois de um deploy, uma aba aberta com a versão anterior que peça um chunk antigo recebe erro, e não HTML no lugar de JavaScript.
 - **Cabeçalhos:** CSP sem script inline (`style-src 'unsafe-inline'` só pelo Emotion do MUI), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy` e `Cross-Origin-Resource-Policy`. `Server` sem versão.
 - **Log de acesso:** JSON de uma linha com `level_name` (`INFO`, `WARNING` para 4xx, `ERROR` para 5xx), caminho **sem query string**, método, status, bytes, duração, IP, user agent e `request_id`. A redefinição de senha traz o token em `?token=`: ele não vai para o log, e o `no-referrer` impede que saia no cabeçalho `Referer`.
@@ -147,6 +149,7 @@ docker logs app-vitacare-frontend 2>&1 | grep -E "API_URL|ERRO"
 curl -s https://vitacare.bizys.com.br/version.txt    # commit do merge
 curl -s https://vitacare.bizys.com.br/config.js      # apiUrl da stack
 curl -sI https://vitacare.bizys.com.br/ | grep -iE 'content-security-policy|strict-transport-security'
+curl -sI https://vitacare.bizys.com.br/sw.js | grep -iE '^(HTTP|content-type|cache-control)'   # 200, application/javascript, no-cache
 curl -m 5 -s -o /dev/null -w '%{http_code}\n' http://<IP-da-VPS>:1040/healthz || echo 'porta 1040 recusada (ok)'
 ```
 
