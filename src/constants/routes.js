@@ -56,7 +56,9 @@ export const NAV_GROUPS = Object.freeze(['care', 'platform', 'management']);
 /**
  * Uma entrada por tela do menu, na ordem em que aparecem. A permissão é a
  * mesma que a API exige para ler os dados da tela: um item sem ela levaria
- * a uma página de acesso negado.
+ * a uma página de acesso negado. `access`, quando existe, lista as
+ * permissões que abrem a tela pelo endereço, qualquer uma delas, para quem
+ * chega por outro caminho que não o menu.
  */
 export const NAV_ITEMS = Object.freeze([
   {
@@ -133,6 +135,10 @@ export const NAV_ITEMS = Object.freeze([
     id: 'settings',
     path: PATHS.SETTINGS,
     permission: P.ORGANIZATION_READ,
+    // Quem lê alertas chega pelo menu do usuário, às notificações neste
+    // aparelho (FE-72); no menu, o item segue só com a organização, porque
+    // na barra inferior do cuidador um quinto item não cabe em 360 px.
+    access: [P.ORGANIZATION_READ, P.ALERTS_READ],
     group: 'management',
     icon: GearSix,
   },

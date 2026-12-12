@@ -100,6 +100,19 @@ server {
     try_files $uri =404;
   }
 
+  # Service worker do push (FE-72), na raiz para ter escopo `/`. Sem esta
+  # location ele também sairia do `try_files` do SPA, mas um sw.js ausente
+  # viraria o index.html, que o navegador recusa como script. O tipo fica
+  # explícito, e o no-cache faz o navegador revalidar o arquivo a cada
+  # conferência de atualização do service worker.
+  location = /sw.js {
+    include /etc/nginx/conf.d/security-headers.inc;
+    types { }
+    default_type application/javascript;
+    add_header Cache-Control "no-cache" always;
+    try_files $uri =404;
+  }
+
   # Arquivos com hash no nome: nunca mudam, cache de um ano. Um arquivo que
   # falta responde 404, e não o index.html: depois de um deploy, uma aba
   # antiga pedindo o chunk velho receberia HTML no lugar de JavaScript.

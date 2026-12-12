@@ -6,7 +6,7 @@ A aplicação é um PWA responsivo, construído com React e Material UI, que con
 
 ## Situação atual
 
-Todas as telas usam a API do backend: o acesso (login, sessão, termo de uso, aceite do convite, primeiro acesso, recuperação e troca de senha), os pacientes, os formulários, os registros de acompanhamento e os anexos, os medicamentos, as regras de alerta, os alertas e as notificações, a gestão (painel, relatórios e auditoria), os usuários, as configurações da organização e as organizações e os planos da plataforma.
+Todas as telas usam a API do backend: o acesso (login, sessão, termo de uso, aceite do convite, primeiro acesso, recuperação e troca de senha), os pacientes, os formulários, os registros de acompanhamento e os anexos, os medicamentos, as regras de alerta, os alertas, as notificações e o push dos alertas no aparelho, a gestão (painel, relatórios e auditoria), os usuários, as configurações da organização e as organizações e os planos da plataforma.
 
 ## Como rodar
 
@@ -30,7 +30,7 @@ Em produção, o frontend roda na VPS como um container nginx na porta 1040, pub
 | `.github/workflows/` | Integração contínua e deploy: lint, testes, build e smoke da imagem em cada pull request; publicação em produção a cada push na `main`. |
 | `docker/` | Configuração do nginx da imagem de produção e validação do ambiente na subida do container. |
 | `docs/` | Documentação técnica. |
-| `public/` | Arquivos servidos sem processamento, como o ícone da aba, o símbolo do logotipo, o manifesto de instalação com os ícones em `icons/` (feitos do símbolo do logotipo) e o `config.js` de desenvolvimento. |
+| `public/` | Arquivos servidos sem processamento, como o ícone da aba, o símbolo do logotipo, o manifesto de instalação com os ícones em `icons/` (feitos do símbolo do logotipo), o service worker do push (`sw.js`, sem cache) e o `config.js` de desenvolvimento. |
 | `scripts/ops/` | Smoke da imagem de produção, usado no CI e no ensaio local. |
 | `Dockerfile` | Imagem de produção: build do Vite com Node e entrega com nginx sem root. |
 | `docker-compose.prod.yml` | Stack do Portainer na VPS, na porta 1040. |
@@ -55,7 +55,7 @@ Em produção, o frontend roda na VPS como um container nginx na porta 1040, pub
 | `src/pages/Users/` | Usuários da organização: lista com contadores por perfil, cadastro por convite, página do usuário, perfil, situação, convite e senha provisória. |
 | `src/pages/Reports/` | Relatórios: tipos disponíveis, relatório do paciente por período, relatórios gerenciais de alertas e de atividade dos cuidadores, exportação em PDF e relatórios recentes. |
 | `src/pages/Audit/` | Trilha de auditoria: lista com filtros, detalhe do evento e exportação em CSV. |
-| `src/pages/Settings/` | Configurações da organização: dados cadastrais, plano e uso e solicitação de mudança de plano. |
+| `src/pages/Settings/` | Configurações: dados cadastrais da organização, plano e uso, solicitação de mudança de plano e notificações neste aparelho (push dos alertas). |
 | `src/pages/Organizations/` | Organizações clientes, para o administrador da plataforma: lista com as solicitações de mudança de plano em análise, cadastro com o primeiro administrador e página da organização com os dados, a situação e o plano. |
 | `src/pages/PasswordRecovery/` | Pedido de recuperação de senha. |
 | `src/pages/PasswordReset/` | Redefinição da senha pelo link de recuperação. |
@@ -64,11 +64,11 @@ Em produção, o frontend roda na VPS como um container nginx na porta 1040, pub
 | `src/pages/InvitationAccept/` | Aceite do convite pelo link do e-mail, com a senha criada pelo convidado. |
 | `src/pages/Status/` | Páginas de não encontrada, acesso negado, erro inesperado e tela em construção. |
 | `src/hooks/` | Hooks que ligam as telas aos serviços: o `useResource`, para leitura, o `useSubmit`, para envio, a busca de pacientes das escolhas de paciente, o contador de notificações do sino e os filtros do painel e dos relatórios guardados no endereço. |
-| `src/services/` | Único ponto de acesso a dados: o cliente HTTP da API e os serviços de cada área, que chamam as rotas dela. |
+| `src/services/` | Único ponto de acesso a dados: o cliente HTTP da API e os serviços de cada área, que chamam as rotas dela, inclusive o push, que também fala com o service worker e o `PushManager` do navegador. |
 | `src/styles/` | Tema do Material UI: cores, tipografia, raios, sombras e movimento. |
-| `src/utils/` | Funções puras: validações (CPF, campos de acesso, cadastro de paciente, usuário e organização, inclusive a nova com o primeiro administrador), regras dos campos de formulário, das respostas de registro, dos anexos, dos medicamentos e das regras de alerta, a agenda dos medicamentos, a regra de período da API, as ações de cada usuário, as regras do termo do plano (limites, data de fim e motivo), o endereço do item de um evento de auditoria, a entrega de arquivo baixado, a recarga da página depois de um deploy, a origem da API lida do `/config.js`, a leitura do texto do termo de uso, máscaras, números digitados com vírgula e formatação de datas e doses. |
+| `src/utils/` | Funções puras: validações (CPF, campos de acesso, cadastro de paciente, usuário e organização, inclusive a nova com o primeiro administrador), regras dos campos de formulário, das respostas de registro, dos anexos, dos medicamentos e das regras de alerta, a agenda dos medicamentos, a regra de período da API, as ações de cada usuário, as regras do termo do plano (limites, data de fim e motivo), o endereço do item de um evento de auditoria, a entrega de arquivo baixado, a recarga da página depois de um deploy, a origem da API lida do `/config.js`, a leitura do texto do termo de uso, a chave, o corpo da inscrição e o estado do push no aparelho, máscaras, números digitados com vírgula e formatação de datas e doses. |
 | `tests/` | Testes automatizados, espelhando as pastas de `src/`. |
-| `tests/support/` | Apoio dos testes: stub da API; os dados dos testes, com os campos da API (a organização de demonstração, a organização de plataforma e o administrador dela, os usuários, os pacientes e os vínculos de cuidado, os formulários com versões e rascunho, os registros e os anexos), e os indicadores de evolução calculados como a API; sessões dos usuários de demonstração no formato do login da API, pacientes, formulários, registros e anexos montados com esses dados e eventos de auditoria, medicamentos, regras de alerta, alertas, notificações, usuários, organizações, planos e solicitações de mudança de plano no formato da API, digitação letra por letra como a do navegador, verificações de projeto, cálculo de contraste, largura de tela simulada, renderização de telas com a sessão do perfil e carga das telas sob demanda antes dos testes do roteador. |
+| `tests/support/` | Apoio dos testes: stub da API; os dados dos testes, com os campos da API (a organização de demonstração, a organização de plataforma e o administrador dela, os usuários, os pacientes e os vínculos de cuidado, os formulários com versões e rascunho, os registros e os anexos), e os indicadores de evolução calculados como a API; sessões dos usuários de demonstração no formato do login da API, pacientes, formulários, registros e anexos montados com esses dados e eventos de auditoria, medicamentos, regras de alerta, alertas, notificações, usuários, organizações, planos e solicitações de mudança de plano no formato da API, digitação letra por letra como a do navegador, verificações de projeto, cálculo de contraste, largura de tela simulada, renderização de telas com a sessão do perfil, navegador com push simulado (service worker, `PushManager` e `Notification`) e carga das telas sob demanda antes dos testes do roteador. |
 
 Todo arquivo solto em `src/` e toda pasta de `src/` até dois níveis precisam de uma linha nesta tabela; um teste falha quando falta alguma.
 

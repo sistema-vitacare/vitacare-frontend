@@ -12,6 +12,7 @@ import {
 import { alpha } from '@mui/material/styles';
 import {
   CaretDown,
+  DeviceMobile,
   Key,
   List,
   MagnifyingGlass,
@@ -20,10 +21,11 @@ import {
 import { useId, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { PERMISSIONS as P } from '../constants/permissions.js';
-import { patientSearch } from '../constants/routes.js';
+import { PATHS, patientSearch } from '../constants/routes.js';
 import { changePasswordContent } from '../data/access.js';
 import { shellContent } from '../data/navigation.js';
 import { topBarSearchContent } from '../data/patientList.js';
+import { pushSectionContent } from '../data/pushNotifications.js';
 import { profileLabels } from '../data/profiles.js';
 import { useSession } from '../hooks/useSession.js';
 import { initials } from '../utils/initials.js';
@@ -78,14 +80,23 @@ function PatientSearch() {
 /**
  * Barra superior do layout autenticado: botão do menu recolhível (quando
  * `onOpenMenu` existe), símbolo da marca no celular e menu do usuário com
- * "Alterar senha" e o Sair, presentes em todos os layouts e perfis.
+ * "Alterar senha" e o Sair, presentes em todos os layouts e perfis. Quem lê
+ * alertas tem também "Notificações neste aparelho", que leva ao cartão das
+ * Configurações: o menu do usuário é o caminho que existe em todos os
+ * layouts, inclusive na barra inferior do cuidador.
  */
 export default function TopBar({ onOpenMenu, showBrand }) {
   const { session, signOut, can } = useSession();
   const [anchor, setAnchor] = useState(null);
   const [changingPassword, setChangingPassword] = useState(false);
   const menuId = useId();
+  const navigate = useNavigate();
   const { user } = session;
+
+  function openPushSettings() {
+    setAnchor(null);
+    navigate(PATHS.SETTINGS);
+  }
 
   function openChangePassword() {
     setAnchor(null);
@@ -189,6 +200,14 @@ export default function TopBar({ onOpenMenu, showBrand }) {
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
       >
+        {can(P.ALERTS_READ) ? (
+          <MenuItem onClick={openPushSettings}>
+            <ListItemIcon>
+              <DeviceMobile size={20} aria-hidden="true" />
+            </ListItemIcon>
+            {pushSectionContent.menuItem}
+          </MenuItem>
+        ) : null}
         <MenuItem onClick={openChangePassword}>
           <ListItemIcon>
             <Key size={20} aria-hidden="true" />
